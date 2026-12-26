@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
@@ -13,6 +14,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
@@ -28,6 +30,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TimePicker
@@ -38,11 +41,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.linkpad.data.local.CollectionEntity
+import com.example.linkpad.data.local.LinkNoteEntity
 import com.example.linkpad.data.metadata.UrlExtractor
 import com.example.linkpad.ui.theme.VaultAccent
+import com.example.linkpad.util.DateTimeFormatter
 import java.util.Calendar
 
 @Composable
@@ -50,6 +57,8 @@ fun AddLinkDialog(
     collections: List<CollectionEntity>,
     defaultHidden: Boolean = false,
     isSaving: Boolean,
+    findDuplicate: (String) -> LinkNoteEntity? = { null },
+    onOpenExisting: (LinkNoteEntity) -> Unit = {},
     onDismiss: () -> Unit,
     onAddLink: (normalizedUrl: String, note: String, collectionId: Long?, isHidden: Boolean) -> Unit
 ) {
@@ -58,6 +67,11 @@ fun AddLinkDialog(
     var selectedCollectionId by remember { mutableStateOf<Long?>(null) }
     var hideInVault by remember { mutableStateOf(defaultHidden) }
     var showUrlError by remember { mutableStateOf(false) }
+
+    val duplicateMatch = remember(urlInput) {
+        val normalized = UrlExtractor.normalizeUserInput(urlInput)
+        normalized?.let(findDuplicate)
+    }
 
     AlertDialog(
         onDismissRequest = { if (!isSaving) onDismiss() },
@@ -90,6 +104,35 @@ fun AddLinkDialog(
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
                 )
+                duplicateMatch?.let { dup ->
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = VaultAccent.copy(alpha = 0.14f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.padding(10.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Rounded.History, contentDescription = null, tint = VaultAccent, modifier = Modifier.size(15.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Already saved on ${DateTimeFormatter.formatTimestamp(dup.createdAt)}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = VaultAccent,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.End
+                            ) {
+                                TextButton(onClick = { onOpenExisting(dup) }) {
+                                    Text("Open Existing", style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                        }
+                    }
+                }
                 Spacer(modifier = Modifier.height(10.dp))
                 OutlinedTextField(
                     value = noteInput,
@@ -109,9 +152,7 @@ fun AddLinkDialog(
                             val accent = parseHexColor(col.colorHex)
                             FilterChip(
                                 selected = selected,
-                                onClick = {
-                                    selectedCollectionId = if (selected) null else col.id
-                                },
+                                onClick = { selectedCollectionId = if (selected) null else col.id },
                                 label = { Text(col.name, maxLines = 1) },
                                 shape = RoundedCornerShape(50),
                                 colors = FilterChipDefaults.filterChipColors(
@@ -144,10 +185,7 @@ fun AddLinkDialog(
             }
         },
         dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                enabled = !isSaving
-            ) {
+            TextButton(onClick = onDismiss, enabled = !isSaving) {
                 Text("Cancel")
             }
         },
@@ -173,7 +211,7 @@ fun AddLinkDialog(
                     Spacer(modifier = Modifier.width(6.dp))
                     Text("Saving...")
                 } else {
-                    Text("Save Link")
+                    Text(if (duplicateMatch != null) "Save Copy" else "Save Link")
                 }
             }
         }
@@ -192,9 +230,7 @@ fun ReminderPickerDialog(
     var pendingDateMillis by remember { mutableStateOf(System.currentTimeMillis()) }
 
     if (showDatePicker) {
-        val datePickerState = rememberDatePickerState(
-            initialSelectedDateMillis = System.currentTimeMillis()
-        )
+        val datePickerState = rememberDatePickerState(initialSelectedDateMillis = System.currentTimeMillis())
         DatePickerDialog(
             onDismissRequest = { showDatePicker = false },
             confirmButton = {
@@ -204,14 +240,10 @@ fun ReminderPickerDialog(
                         showDatePicker = false
                         showTimePicker = true
                     }
-                ) {
-                    Text("Next")
-                }
+                ) { Text("Next") }
             },
             dismissButton = {
-                TextButton(onClick = { showDatePicker = false }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { showDatePicker = false }) { Text("Cancel") }
             }
         ) {
             DatePicker(state = datePickerState)
@@ -230,9 +262,7 @@ fun ReminderPickerDialog(
             title = { Text("Pick a time") },
             text = { TimePicker(state = timePickerState) },
             dismissButton = {
-                TextButton(onClick = { showTimePicker = false }) {
-                    Text("Cancel")
-                }
+                TextButton(onClick = { showTimePicker = false }) { Text("Cancel") }
             },
             confirmButton = {
                 Button(
@@ -252,9 +282,7 @@ fun ReminderPickerDialog(
                         showTimePicker = false
                         onSelectReminder(localCal.timeInMillis)
                     }
-                ) {
-                    Text("Set Reminder")
-                }
+                ) { Text("Set Reminder") }
             }
         )
         return
@@ -263,13 +291,7 @@ fun ReminderPickerDialog(
     AlertDialog(
         onDismissRequest = onDismiss,
         shape = RoundedCornerShape(24.dp),
-        icon = {
-            Icon(
-                imageVector = Icons.Rounded.Alarm,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary
-            )
-        },
+        icon = { Icon(Icons.Rounded.Alarm, contentDescription = null, tint = MaterialTheme.colorScheme.primary) },
         title = { Text("Revisit Later") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -277,28 +299,19 @@ fun ReminderPickerDialog(
                     onClick = { onSelectReminder(tonightAtEightPm()) },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Tonight • 8:00 PM")
-                }
+                ) { Text("Tonight • 8:00 PM") }
                 OutlinedButton(
                     onClick = { onSelectReminder(tomorrowAtNineAm()) },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Tomorrow • 9:00 AM")
-                }
+                ) { Text("Tomorrow • 9:00 AM") }
                 Button(
                     onClick = { showDatePicker = true },
                     shape = RoundedCornerShape(14.dp),
                     modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("Custom Date & Time")
-                }
+                ) { Text("Custom Date & Time") }
                 if (currentReminderAt != null) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.Center
-                    ) {
+                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
                         TextButton(onClick = { onSelectReminder(null) }) {
                             Text("Clear reminder", color = MaterialTheme.colorScheme.error)
                         }
@@ -307,25 +320,20 @@ fun ReminderPickerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Close")
-            }
+            TextButton(onClick = onDismiss) { Text("Close") }
         }
     )
 }
 
 private fun tonightAtEightPm(): Long {
     val now = Calendar.getInstance()
-    val target = Calendar.getInstance().apply {
+    return Calendar.getInstance().apply {
         set(Calendar.HOUR_OF_DAY, 20)
         set(Calendar.MINUTE, 0)
         set(Calendar.SECOND, 0)
         set(Calendar.MILLISECOND, 0)
-        if (timeInMillis <= now.timeInMillis) {
-            add(Calendar.DAY_OF_YEAR, 1)
-        }
-    }
-    return target.timeInMillis
+        if (timeInMillis <= now.timeInMillis) add(Calendar.DAY_OF_YEAR, 1)
+    }.timeInMillis
 }
 
 private fun tomorrowAtNineAm(): Long {

@@ -102,6 +102,7 @@ fun LinkPadNavHost(
                     notificationManager = app.notificationManager,
                     sharedTransitionScope = this@SharedTransitionLayout,
                     animatedVisibilityScope = this@composable,
+                    onOpenRelated = { relatedId -> navController.navigate(Routes.detail(relatedId)) },
                     onBack = { navController.popBackStack() }
                 )
             }

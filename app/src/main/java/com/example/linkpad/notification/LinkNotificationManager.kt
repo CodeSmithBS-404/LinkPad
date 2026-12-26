@@ -27,11 +27,14 @@ import com.example.linkpad.R
 import com.example.linkpad.data.local.LinkNoteEntity
 import com.example.linkpad.data.metadata.Platform
 import com.example.linkpad.data.model.EntryType
+import com.example.linkpad.domain.dsa.ThumbnailLruCache
 import com.example.linkpad.ui.share.ShareReceiverActivity
 import com.example.linkpad.util.DateTimeFormatter
 import java.io.File
 
 class LinkNotificationManager(private val context: Context) {
+
+    private val thumbnailCache = ThumbnailLruCache()
 
     fun ensureChannels() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -338,6 +341,7 @@ class LinkNotificationManager(private val context: Context) {
 
     private fun loadSafeThumbnail(path: String?): Bitmap? {
         if (path.isNullOrBlank()) return null
+        thumbnailCache.get(path)?.let { return it }
         val file = File(path)
         if (!file.exists()) return null
 
@@ -359,7 +363,7 @@ class LinkNotificationManager(private val context: Context) {
                 inPreferredConfig = Bitmap.Config.RGB_565
             }
             val decoded = BitmapFactory.decodeFile(file.absolutePath, decodeOpts) ?: return null
-            if (decoded.width > MAX_BMP_WIDTH || decoded.height > MAX_BMP_HEIGHT) {
+            val result = if (decoded.width > MAX_BMP_WIDTH || decoded.height > MAX_BMP_HEIGHT) {
                 val scale = minOf(
                     MAX_BMP_WIDTH.toFloat() / decoded.width,
                     MAX_BMP_HEIGHT.toFloat() / decoded.height
@@ -372,6 +376,8 @@ class LinkNotificationManager(private val context: Context) {
             } else {
                 decoded
             }
+            thumbnailCache.put(path, result)
+            result
         } catch (_: Exception) {
             null
         }

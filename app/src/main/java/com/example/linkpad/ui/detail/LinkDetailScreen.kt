@@ -94,6 +94,8 @@ import com.example.linkpad.data.model.ChecklistItem
 import com.example.linkpad.data.model.EntryJsonCodec
 import com.example.linkpad.data.model.EntryType
 import com.example.linkpad.data.model.NOTE_COLOR_TAGS
+import com.example.linkpad.domain.dsa.BacklinkGraphEngine
+import com.example.linkpad.domain.dsa.InvertedIndexRecommender
 import com.example.linkpad.notification.LinkNotificationManager
 import com.example.linkpad.ui.components.LinkThumbnail
 import com.example.linkpad.ui.components.PlatformBadge
@@ -117,9 +119,11 @@ fun LinkDetailScreen(
     notificationManager: LinkNotificationManager,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
+    onOpenRelated: (Long) -> Unit = {},
     onBack: () -> Unit
 ) {
     val note by repository.observeNoteById(noteId).collectAsStateWithLifecycle(initialValue = null)
+    val allVisible by repository.observeVisibleNotes().collectAsStateWithLifecycle(initialValue = emptyList())
     val collections by repository.observeCollections().collectAsStateWithLifecycle(initialValue = emptyList())
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -704,6 +708,67 @@ fun LinkDetailScreen(
                                 selectedLeadingIconColor = accent
                             )
                         )
+                    }
+                }
+            }
+
+            // Bidirectional Backlinks ([[Title]] wiki-links)
+            val backlinks = remember(currentNote, allVisible) {
+                BacklinkGraphEngine.computeBacklinksFor(currentNote, allVisible)
+            }
+            if (backlinks.outgoing.isNotEmpty() || backlinks.incoming.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(18.dp))
+                Text("Linked Notes", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Spacer(modifier = Modifier.height(6.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(backlinks.outgoing + backlinks.incoming, key = { "bl_${it.id}" }) { linked ->
+                        FilterChip(
+                            selected = false,
+                            onClick = { onOpenRelated(linked.id) },
+                            label = { Text("[[${linked.title}]]", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            shape = RoundedCornerShape(50)
+                        )
+                    }
+                }
+            }
+
+            // Related Saves strip powered by InvertedIndexRecommender
+            val relatedItems = remember(currentNote, allVisible) {
+                if (allVisible.size > 1 && !currentNote.isHidden) {
+                    InvertedIndexRecommender().findRelated(currentNote, allVisible, limit = 5)
+                } else {
+                    emptyList()
+                }
+            }
+            if (relatedItems.isNotEmpty()) {
+                Spacer(modifier = Modifier.height(18.dp))
+                Text("Related Saves", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Spacer(modifier = Modifier.height(8.dp))
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    items(relatedItems, key = { "rel_${it.id}" }) { rel ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            onClick = { onOpenRelated(rel.id) },
+                            modifier = Modifier.width(180.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Text(
+                                    text = Platform.fromKey(rel.platform).displayName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Platform.fromKey(rel.platform).accentColor,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = rel.title,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
                 }
             }

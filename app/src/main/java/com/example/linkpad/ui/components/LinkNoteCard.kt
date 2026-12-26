@@ -78,6 +78,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -290,7 +291,7 @@ fun LinkNoteCard(
 ) {
     val entryType = remember(item.entryType) { EntryType.fromKey(item.entryType) }
     val platform = remember(item.platform) { Platform.fromKey(item.platform) }
-    val formattedDate = remember(item.createdAt) { DateTimeFormatter.formatTimestamp(item.createdAt) }
+    val formattedDate = remember(item.createdAt) { DateTimeFormatter.formatRelativeAndExact(item.createdAt) }
     val checklistItems = remember(item.checklistJson) { EntryJsonCodec.decodeChecklist(item.checklistJson) }
     val attachments = remember(item.attachmentPathsJson) { EntryJsonCodec.decodeAttachments(item.attachmentPathsJson) }
     val colorTag = remember(item.colorTagHex) { item.colorTagHex?.let { parseHexColor(it) } }
@@ -396,8 +397,51 @@ fun LinkNoteCard(
                         compact = isGridMode,
                         modifier = Modifier.matchParentSize()
                     )
+                    // Subtle bottom gradient scrim for OLED depth
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .align(Alignment.BottomCenter)
+                            .background(
+                                Brush.verticalGradient(
+                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f))
+                                )
+                            )
+                    )
+                    // Floating platform pill badge in top-left
+                    if (!inSelectionMode) {
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.TopStart)
+                                .padding(8.dp),
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xCC0B0D14)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = platform.icon(),
+                                    contentDescription = null,
+                                    tint = platform.accentColor,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = platform.displayName,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
                     CardOverlays(
                         isPinned = item.isPinned,
+                        hasReminder = item.reminderAt != null && item.reminderAt > System.currentTimeMillis(),
                         isSelected = isSelected,
                         inSelectionMode = inSelectionMode,
                         isGridMode = isGridMode
@@ -429,9 +473,7 @@ fun LinkNoteCard(
                         verticalArrangement = Arrangement.spacedBy(4.dp),
                         modifier = Modifier.weight(1f, fill = false)
                     ) {
-                        if (entryType == EntryType.LINK) {
-                            PlatformBadge(platform = platform, compact = isGridMode)
-                        } else {
+                        if (entryType != EntryType.LINK) {
                             EntryTypeBadge(entryType = entryType, accent = colorTag ?: MaterialTheme.colorScheme.primary)
                         }
                         collection?.let { CollectionBadge(collection = it) }
@@ -818,6 +860,7 @@ private fun ChecklistPreviewRow(
 @Composable
 private fun androidx.compose.foundation.layout.BoxScope.CardOverlays(
     isPinned: Boolean,
+    hasReminder: Boolean,
     isSelected: Boolean,
     inSelectionMode: Boolean,
     isGridMode: Boolean
@@ -840,23 +883,44 @@ private fun androidx.compose.foundation.layout.BoxScope.CardOverlays(
             )
         }
     }
-    if (isPinned && !inSelectionMode) {
-        Surface(
+    if ((isPinned || hasReminder) && !inSelectionMode) {
+        Row(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(8.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.primary,
-            shadowElevation = 2.dp
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
-            Icon(
-                imageVector = Icons.Rounded.PushPin,
-                contentDescription = "Pinned",
-                tint = Color.White,
-                modifier = Modifier
-                    .padding(5.dp)
-                    .size(if (isGridMode) 12.dp else 14.dp)
-            )
+            if (hasReminder) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color(0xCC0B0D14)
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Alarm,
+                        contentDescription = "Reminder set",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier
+                            .padding(5.dp)
+                            .size(if (isGridMode) 12.dp else 13.dp)
+                    )
+                }
+            }
+            if (isPinned) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary,
+                    shadowElevation = 2.dp
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.PushPin,
+                        contentDescription = "Pinned",
+                        tint = Color.White,
+                        modifier = Modifier
+                            .padding(5.dp)
+                            .size(if (isGridMode) 12.dp else 13.dp)
+                    )
+                }
+            }
         }
     }
 }

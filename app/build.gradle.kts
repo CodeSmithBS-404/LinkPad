@@ -7,6 +7,18 @@ plugins {
     alias(libs.plugins.ksp)
 }
 
+val versionPropertiesFile = rootProject.file("version.properties")
+val versionProperties = Properties().apply {
+    if (!versionPropertiesFile.exists()) {
+        throw GradleException("Missing required version.properties at ${versionPropertiesFile.absolutePath}")
+    }
+    versionPropertiesFile.inputStream().use(::load)
+}
+val appVersionCode = versionProperties.getProperty("VERSION_CODE")?.trim()?.toIntOrNull()
+    ?: throw GradleException("version.properties must define an integer VERSION_CODE")
+val appVersionName = versionProperties.getProperty("VERSION_NAME")?.trim()?.takeIf { it.isNotEmpty() }
+    ?: throw GradleException("version.properties must define a non-empty VERSION_NAME")
+
 val keystorePropertiesFile = rootProject.file("keystore.properties")
 val keystoreProperties = Properties().apply {
     if (keystorePropertiesFile.exists()) {
@@ -14,21 +26,29 @@ val keystoreProperties = Properties().apply {
     }
 }
 
-val releaseStorePath = keystoreProperties.getProperty("storeFile")
-    ?: System.getenv("KEYSTORE_PATH")
-val releaseStorePassword = keystoreProperties.getProperty("storePassword")
-    ?: System.getenv("KEYSTORE_PASSWORD")
-val releaseKeyAlias = keystoreProperties.getProperty("keyAlias")
-    ?: System.getenv("KEY_ALIAS")
-val releaseKeyPassword = keystoreProperties.getProperty("keyPassword")
-    ?: System.getenv("KEY_PASSWORD")
+val isReleaseRequested = gradle.startParameter.taskNames.any {
+    it.contains("release", ignoreCase = true)
+}
 
-val releaseStoreFile = releaseStorePath?.takeIf { it.isNotBlank() }?.let { rootProject.file(it) }
-val hasReleaseSigning = releaseStoreFile != null &&
+val releaseStorePath = keystoreProperties.getProperty("storeFile")?.trim()
+val releaseStorePassword = keystoreProperties.getProperty("storePassword")?.trim()
+val releaseKeyAlias = keystoreProperties.getProperty("keyAlias")?.trim()
+val releaseKeyPassword = keystoreProperties.getProperty("keyPassword")?.trim()
+val releaseStoreFile = releaseStorePath?.takeIf { it.isNotEmpty() }?.let { rootProject.file(it) }
+
+val hasValidKeystoreProperties = keystorePropertiesFile.exists() &&
+    releaseStoreFile != null &&
     releaseStoreFile.exists() &&
-    !releaseStorePassword.isNullOrBlank() &&
-    !releaseKeyAlias.isNullOrBlank() &&
-    !releaseKeyPassword.isNullOrBlank()
+    !releaseStorePassword.isNullOrEmpty() &&
+    !releaseKeyAlias.isNullOrEmpty() &&
+    !releaseKeyPassword.isNullOrEmpty()
+
+if (isReleaseRequested && !hasValidKeystoreProperties) {
+    throw GradleException(
+        "Release build requires keystore.properties pointing to an existing release keystore " +
+            "(e.g. linkpad-release.jks). Refusing to fall back to debug signing."
+    )
+}
 
 android {
     namespace = "com.example.linkpad"
@@ -40,14 +60,14 @@ android {
         applicationId = "com.example.linkpad"
         minSdk = 24
         targetSdk = 37
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = appVersionCode
+        versionName = appVersionName
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
-        if (hasReleaseSigning) {
+        if (hasValidKeystoreProperties) {
             create("release") {
                 storeFile = releaseStoreFile
                 storePassword = releaseStorePassword
@@ -58,6 +78,9 @@ android {
     }
 
     buildTypes {
+        debug {
+            applicationIdSuffix = ".debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
@@ -65,10 +88,8 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            signingConfig = if (hasReleaseSigning) {
-                signingConfigs.getByName("release")
-            } else {
-                signingConfigs.getByName("debug")
+            if (hasValidKeystoreProperties) {
+                signingConfig = signingConfigs.getByName("release")
             }
         }
     }

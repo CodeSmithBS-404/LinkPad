@@ -15,6 +15,12 @@ import com.example.linkpad.data.model.SortMode
 import com.example.linkpad.data.preferences.AppSettings
 import com.example.linkpad.data.preferences.VaultPreferences
 import com.example.linkpad.domain.NaturalSortComparator
+import com.example.linkpad.domain.dsa.BacklinkGraphEngine
+import com.example.linkpad.domain.dsa.InvertedIndexRecommender
+import com.example.linkpad.domain.dsa.RediscoverPriorityQueue
+import com.example.linkpad.domain.dsa.SearchTrieAndFuzzyEngine
+import com.example.linkpad.domain.dsa.UrlCanonicalizerAndDedup
+import com.example.linkpad.domain.dsa.VaultInsights
 import com.example.linkpad.notification.LinkNotificationManager
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +39,9 @@ data class MainUiState(
     val totalCount: Int = 0,
     val trashedCount: Int = 0,
     val searchQuery: String = "",
+    val searchSuggestions: List<String> = emptyList(),
+    val rediscoverCandidate: LinkNoteEntity? = null,
+    val insights: VaultInsights = VaultInsights(),
     val selectedFilter: FeedFilter = FeedFilter.ALL,
     val selectedCollectionId: Long? = null,
     val sortMode: SortMode = SortMode.NEWEST_FIRST,
@@ -60,11 +69,16 @@ class MainViewModel(
     private val notificationManager: LinkNotificationManager
 ) : ViewModel() {
 
+    private val searchTrie = SearchTrieAndFuzzyEngine()
+    private val recommender = InvertedIndexRecommender()
+    private val duplicateIndex = UrlCanonicalizerAndDedup.DuplicateIndex()
+
     private val searchQuery = MutableStateFlow("")
     private val selectedFilter = MutableStateFlow(FeedFilter.ALL)
     private val selectedCollectionId = MutableStateFlow<Long?>(null)
     private val retryingIds = MutableStateFlow<Set<Long>>(emptySet())
     private val selectedIds = MutableStateFlow<Set<Long>>(emptySet())
+    private val dismissedRediscoverIds = MutableStateFlow<Set<Long>>(emptySet())
     private val isAddingLink = MutableStateFlow(false)
 
     private val _events = MutableSharedFlow<MainUiEvent>(extraBufferCapacity = 8)
@@ -86,34 +100,59 @@ class MainViewModel(
         repository.observeTrashedNotes(),
         preferences.settingsFlow
     ) { notes, collections, trashed, settings ->
+        searchTrie.rebuild(notes)
+        recommender.rebuild(notes)
+        duplicateIndex.rebuild(notes)
         DataBundle(notes, collections, trashed.size, settings)
     }
 
     val uiState: StateFlow<MainUiState> = combine(
         dataFlow,
         filterControls,
+        dismissedRediscoverIds,
         isAddingLink
-    ) { bundle, controls, adding ->
+    ) { bundle, controls, dismissedIds, adding ->
         val trimmedQuery = controls.query.trim()
-        val filtered = bundle.notes.filter { note ->
+
+        val filteredByTypeAndCollection = bundle.notes.filter { note ->
             val matchesFilter = controls.filter.matches(note.entryType, note.platform)
             val matchesCollection = controls.collectionId == null || note.collectionId == controls.collectionId
-            val matchesQuery = trimmedQuery.isEmpty() ||
-                note.title.contains(trimmedQuery, ignoreCase = true) ||
-                note.note.contains(trimmedQuery, ignoreCase = true) ||
-                note.url.orEmpty().contains(trimmedQuery, ignoreCase = true) ||
-                note.checklistJson.orEmpty().contains(trimmedQuery, ignoreCase = true) ||
-                note.attachmentPathsJson.orEmpty().contains(trimmedQuery, ignoreCase = true)
-            matchesFilter && matchesCollection && matchesQuery
+            matchesFilter && matchesCollection
         }
-        val sorted = NaturalSortComparator.sortEntities(filtered, bundle.settings.sortMode)
+
+        val resultList = if (trimmedQuery.isEmpty()) {
+            NaturalSortComparator.sortEntities(filteredByTypeAndCollection, bundle.settings.sortMode)
+        } else {
+            searchTrie.search(filteredByTypeAndCollection, trimmedQuery)
+        }
+
+        val suggestions = if (trimmedQuery.length >= 2) {
+            searchTrie.autocomplete(trimmedQuery, limit = 5)
+        } else {
+            emptyList()
+        }
+
+        val rediscover = if (trimmedQuery.isEmpty() && controls.filter == FeedFilter.ALL && controls.collectionId == null) {
+            RediscoverPriorityQueue.pickTopCandidate(
+                items = bundle.notes,
+                minItemsThreshold = 3,
+                dismissedIds = dismissedIds
+            )
+        } else {
+            null
+        }
+
+        val insights = BacklinkGraphEngine.computeInsights(bundle.notes)
 
         MainUiState(
-            notes = sorted,
+            notes = resultList,
             collections = bundle.collections,
             totalCount = bundle.notes.size,
             trashedCount = bundle.trashedCount,
             searchQuery = controls.query,
+            searchSuggestions = suggestions,
+            rediscoverCandidate = rediscover,
+            insights = insights,
             selectedFilter = controls.filter,
             selectedCollectionId = controls.collectionId,
             sortMode = bundle.settings.sortMode,
@@ -129,8 +168,20 @@ class MainViewModel(
         initialValue = MainUiState()
     )
 
+    fun findDuplicate(url: String): LinkNoteEntity? = duplicateIndex.findDuplicate(url)
+
     fun onSearchQueryChange(query: String) {
         searchQuery.value = query
+    }
+
+    fun applyAutocompleteSuggestion(suggestion: String) {
+        val current = searchQuery.value
+        val prefix = current.substringBeforeLast(' ', "")
+        searchQuery.value = if (prefix.isBlank() || !current.contains(' ')) suggestion else "$prefix $suggestion"
+    }
+
+    fun dismissRediscover(id: Long) {
+        dismissedRediscoverIds.update { it + id }
     }
 
     fun onFilterSelect(filter: FeedFilter) {
@@ -142,16 +193,12 @@ class MainViewModel(
     }
 
     fun setSortMode(mode: SortMode) {
-        viewModelScope.launch {
-            preferences.setSortMode(mode)
-        }
+        viewModelScope.launch { preferences.setSortMode(mode) }
     }
 
     fun toggleViewMode() {
         val next = !uiState.value.isGridMode
-        viewModelScope.launch {
-            preferences.setGridMode(next)
-        }
+        viewModelScope.launch { preferences.setGridMode(next) }
     }
 
     fun toggleSelection(id: Long) {
@@ -165,15 +212,11 @@ class MainViewModel(
     }
 
     fun togglePin(entity: LinkNoteEntity) {
-        viewModelScope.launch {
-            repository.togglePin(entity)
-        }
+        viewModelScope.launch { repository.togglePin(entity) }
     }
 
     fun toggleChecklistItem(entity: LinkNoteEntity, itemId: String) {
-        viewModelScope.launch {
-            repository.toggleChecklistItem(entity, itemId)
-        }
+        viewModelScope.launch { repository.toggleChecklistItem(entity, itemId) }
     }
 
     fun moveToVault(entity: LinkNoteEntity) {
@@ -186,9 +229,7 @@ class MainViewModel(
     }
 
     fun undoMoveToVault(entity: LinkNoteEntity) {
-        viewModelScope.launch {
-            repository.setHidden(entity, hidden = false)
-        }
+        viewModelScope.launch { repository.setHidden(entity, hidden = false) }
     }
 
     fun moveSelectedToVault() {
@@ -209,7 +250,7 @@ class MainViewModel(
         viewModelScope.launch {
             repository.trashBatch(ids)
             selectedIds.value = emptySet()
-            _events.emit(MainUiEvent.ShowMessage("Moved ${ids.size} to Trash"))
+            _events.emit(MainUiEvent.ShowMessage("Moved ${ids.size} to Recycle Bin"))
         }
     }
 
@@ -221,9 +262,7 @@ class MainViewModel(
     }
 
     fun restoreFromTrash(entity: LinkNoteEntity) {
-        viewModelScope.launch {
-            repository.restoreFromTrash(entity)
-        }
+        viewModelScope.launch { repository.restoreFromTrash(entity) }
     }
 
     fun retryMetadataFetch(entity: LinkNoteEntity) {
@@ -251,6 +290,14 @@ class MainViewModel(
             try {
                 val settings = preferences.currentSettings()
                 val metadata = repository.fetchMetadata(normalizedUrl)
+                val autoColId = collectionId ?: recommender.suggestCollection(
+                    url = normalizedUrl,
+                    title = metadata.title,
+                    note = note,
+                    platform = metadata.platform.storageKey,
+                    collections = uiState.value.collections,
+                    existingItems = uiState.value.notes
+                )?.id
                 val id = repository.saveNote(
                     url = normalizedUrl,
                     title = metadata.title,
@@ -258,22 +305,17 @@ class MainViewModel(
                     thumbnailUrl = metadata.thumbnailUrl,
                     platform = metadata.platform.storageKey,
                     entryType = EntryType.LINK,
-                    collectionId = collectionId,
+                    collectionId = autoColId,
                     isHidden = isHidden
                 )
-                if (isHidden) {
-                    soundPlayer.playVaultAction(settings.soundPreset)
-                } else {
-                    soundPlayer.play(settings.soundPreset)
-                }
+                if (isHidden) soundPlayer.playVaultAction(settings.soundPreset)
+                else soundPlayer.play(settings.soundPreset)
                 repository.getNoteById(id)?.let { saved ->
                     notificationManager.showSavedNotification(saved, settings.hideContentOnLockscreen)
                 }
                 _events.emit(MainUiEvent.CloseAddDialog)
                 _events.emit(
-                    MainUiEvent.ShowMessage(
-                        if (isHidden) "Saved to Hidden Vault" else "Saved to LinkPad"
-                    )
+                    MainUiEvent.ShowMessage(if (isHidden) "Saved to Hidden Vault" else "Saved to LinkPad")
                 )
             } finally {
                 isAddingLink.value = false

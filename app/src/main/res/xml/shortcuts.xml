@@ -2,10 +2,14 @@
 <shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
     <share-target android:targetClass="com.example.linkpad.ui.share.ShareReceiverActivity">
         <data android:mimeType="text/plain" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="application/pdf" />
         <category android:name="com.example.linkpad.category.SAVE_MAIN" />
     </share-target>
     <share-target android:targetClass="com.example.linkpad.ui.share.ShareReceiverActivity">
         <data android:mimeType="text/plain" />
+        <data android:mimeType="image/*" />
+        <data android:mimeType="application/pdf" />
         <category android:name="com.example.linkpad.category.SAVE_VAULT" />
     </share-target>
 </shortcuts>

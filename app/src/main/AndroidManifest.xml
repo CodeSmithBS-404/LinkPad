@@ -4,6 +4,13 @@
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.SEND" />
+            <data android:mimeType="text/plain" />
+        </intent>
+    </queries>
+
     <application
         android:name=".LinkPadApplication"
         android:allowBackup="true"
@@ -34,15 +41,35 @@
         <activity
             android:name=".ui.share.ShareReceiverActivity"
             android:exported="true"
+            android:launchMode="singleTask"
             android:excludeFromRecents="true"
-            android:noHistory="true"
+            android:noHistory="false"
             android:taskAffinity=""
+            android:label="@string/app_name"
             android:theme="@style/Theme.LinkPad.Transparent"
             android:windowSoftInputMode="adjustResize">
-            <intent-filter android:label="@string/share_label">
+
+            <!-- 1. Text & Links (YouTube, Instagram Share-to, Discord, Twitch, X, Chrome) -->
+            <intent-filter android:label="@string/app_name">
                 <action android:name="android.intent.action.SEND" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />
+            </intent-filter>
+
+            <!-- 2. Images & PDFs -->
+            <intent-filter android:label="@string/app_name">
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="image/*" />
+                <data android:mimeType="application/pdf" />
+            </intent-filter>
+
+            <!-- 3. Multiple items (text/plain and images) -->
+            <intent-filter android:label="@string/app_name">
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="text/plain" />
+                <data android:mimeType="image/*" />
             </intent-filter>
         </activity>
 

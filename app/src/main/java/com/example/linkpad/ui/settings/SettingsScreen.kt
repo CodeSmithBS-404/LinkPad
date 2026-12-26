@@ -3,6 +3,7 @@ package com.example.linkpad.ui.settings
 import android.Manifest
 import android.content.Context
 import android.content.ContextWrapper
+import android.content.Intent
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -336,19 +337,40 @@ fun SettingsScreen(
                 }
             }
 
-            SettingsSectionHeader("Quick Sharing Tip")
+            SettingsSectionHeader("Share Sheet Diagnostics")
             Card(
                 shape = RoundedCornerShape(18.dp),
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                onClick = {
+                    val sendIntent = Intent(Intent.ACTION_SEND).setType("text/plain")
+                    val handlers = context.packageManager.queryIntentActivities(sendIntent, 0)
+                    val isRegistered = handlers.any {
+                        it.activityInfo.packageName == context.packageName &&
+                            it.activityInfo.name.contains("ShareReceiverActivity")
+                    }
+                    scope.launch {
+                        snackbarHostState.showSnackbar(
+                            if (isRegistered) {
+                                "OK: LinkPad is registered as a Share Sheet target (${handlers.size} apps found)"
+                            } else {
+                                "Warning: Share target not detected by PackageManager"
+                            }
+                        )
+                    }
+                }
             ) {
                 Row(modifier = Modifier.fillMaxWidth().padding(16.dp), verticalAlignment = Alignment.Top) {
                     Icon(Icons.Rounded.Share, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                     Spacer(modifier = Modifier.width(12.dp))
-                    Text(
-                        text = "Pin \"Save to LinkPad\" or \"Save to Hidden Vault\" in Android's Share Sheet, or add the \"Save Link\" Quick Settings tile for one-tap clipboard capture.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column {
+                        Text("Test Share Sheet Status", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "Tap to verify Android recognizes LinkPad. On Instagram, swipe the bottom share row right and tap \"Share to…\", then long-press LinkPad to pin it at the top.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.height(16.dp))

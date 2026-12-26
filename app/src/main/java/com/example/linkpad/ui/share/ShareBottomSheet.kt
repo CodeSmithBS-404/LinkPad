@@ -28,9 +28,12 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BookmarkAdd
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Schedule
@@ -48,6 +51,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -60,7 +64,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.linkpad.data.local.CollectionEntity
+import com.example.linkpad.data.local.LinkNoteEntity
 import com.example.linkpad.data.metadata.Platform
+import com.example.linkpad.data.model.EntryType
 import com.example.linkpad.ui.components.LinkThumbnail
 import com.example.linkpad.ui.components.PlatformBadge
 import com.example.linkpad.ui.components.collectionIcon
@@ -69,12 +75,16 @@ import com.example.linkpad.ui.theme.VaultAccent
 import com.example.linkpad.util.DateTimeFormatter
 
 data class ShareUiState(
+    val entryType: EntryType = EntryType.LINK,
     val url: String = "",
+    val sharedFileCount: Int = 0,
     val title: String = "",
     val note: String = "",
     val thumbnailUrl: String? = null,
     val platform: Platform = Platform.WEB,
     val selectedCollectionId: Long? = null,
+    val suggestedCollectionId: Long? = null,
+    val duplicateMatch: LinkNoteEntity? = null,
     val isHidden: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val isFetchingMetadata: Boolean = true,
@@ -91,6 +101,7 @@ fun ShareBottomSheet(
     onNoteChange: (String) -> Unit,
     onSelectCollection: (Long?) -> Unit,
     onToggleHidden: () -> Unit,
+    onOpenExisting: (LinkNoteEntity) -> Unit,
     onSave: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -132,7 +143,11 @@ fun ShareBottomSheet(
                     ) {
                         Column {
                             Text(
-                                text = if (state.isHidden) "Save to Hidden Vault" else "Save to LinkPad",
+                                text = when {
+                                    state.isHidden -> "Save to Hidden Vault"
+                                    state.entryType == EntryType.FILE -> "Save File to LinkPad"
+                                    else -> "Save to LinkPad"
+                                },
                                 style = MaterialTheme.typography.titleLarge,
                                 fontWeight = FontWeight.Bold
                             )
@@ -143,69 +158,118 @@ fun ShareBottomSheet(
                             )
                         }
                         IconButton(onClick = onDismiss) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Cancel"
-                            )
+                            Icon(Icons.Rounded.Close, contentDescription = "Cancel")
+                        }
+                    }
+
+                    // O(1) Duplicate warning banner
+                    state.duplicateMatch?.let { dup ->
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = VaultAccent.copy(alpha = 0.14f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(modifier = Modifier.padding(12.dp)) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Rounded.History, contentDescription = null, tint = VaultAccent, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Already saved on ${DateTimeFormatter.formatTimestamp(dup.createdAt)}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = VaultAccent,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.End
+                                ) {
+                                    TextButton(onClick = { onOpenExisting(dup) }) {
+                                        Text("Open Existing")
+                                    }
+                                    TextButton(onClick = onSave) {
+                                        Text("Save Copy", color = VaultAccent)
+                                    }
+                                }
+                            }
                         }
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .aspectRatio(16f / 9f)
-                            .clip(RoundedCornerShape(18.dp))
-                    ) {
-                        LinkThumbnail(
-                            localThumbnailPath = null,
-                            thumbnailUrl = state.thumbnailUrl,
-                            platform = state.platform,
-                            url = state.url,
-                            title = state.title,
-                            isLoading = state.isFetchingMetadata,
-                            modifier = Modifier.matchParentSize()
-                        )
-                        androidx.compose.animation.AnimatedVisibility(
-                            visible = state.isFetchingMetadata,
-                            enter = fadeIn(),
-                            exit = fadeOut(),
+                    if (state.entryType == EntryType.LINK) {
+                        Box(
                             modifier = Modifier
-                                .align(Alignment.BottomEnd)
-                                .padding(10.dp)
+                                .fillMaxWidth()
+                                .aspectRatio(16f / 9f)
+                                .clip(RoundedCornerShape(18.dp))
                         ) {
-                            Surface(
-                                shape = RoundedCornerShape(50),
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
+                            LinkThumbnail(
+                                localThumbnailPath = null,
+                                thumbnailUrl = state.thumbnailUrl,
+                                platform = state.platform,
+                                url = state.url,
+                                title = state.title,
+                                isLoading = state.isFetchingMetadata,
+                                modifier = Modifier.matchParentSize()
+                            )
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = state.isFetchingMetadata,
+                                enter = fadeIn(),
+                                exit = fadeOut(),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .padding(10.dp)
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.9f)
                                 ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(12.dp),
-                                        strokeWidth = 2.dp
-                                    )
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = "Fetching preview...",
-                                        style = MaterialTheme.typography.labelSmall
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        CircularProgressIndicator(modifier = Modifier.size(12.dp), strokeWidth = 2.dp)
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Fetching preview...", style = MaterialTheme.typography.labelSmall)
+                                    }
                                 }
+                            }
+                        }
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Icons.Rounded.AttachFile, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = if (state.sharedFileCount > 1) "${state.sharedFileCount} files ready to save privately" else "1 file ready to save privately",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    fontWeight = FontWeight.Medium
+                                )
                             }
                         }
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
 
-                    // Platform pill + Hide in Vault toggle pill
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        PlatformBadge(platform = state.platform)
+                        if (state.entryType == EntryType.LINK) {
+                            PlatformBadge(platform = state.platform)
+                        } else {
+                            Spacer(modifier = Modifier.width(1.dp))
+                        }
 
                         FilterChip(
                             selected = state.isHidden,
@@ -236,23 +300,24 @@ fun ShareBottomSheet(
                         )
                     }
 
-                    Spacer(modifier = Modifier.height(4.dp))
-
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.Schedule,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = state.url,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    if (state.url.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(4.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Schedule,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = state.url,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(12.dp))
@@ -272,7 +337,7 @@ fun ShareBottomSheet(
                         value = state.note,
                         onValueChange = onNoteChange,
                         label = { Text("Add a note...") },
-                        placeholder = { Text("Why are you saving this link?") },
+                        placeholder = { Text("Why are you saving this?") },
                         minLines = 2,
                         maxLines = 4,
                         shape = RoundedCornerShape(14.dp),
@@ -281,12 +346,24 @@ fun ShareBottomSheet(
 
                     if (collections.isNotEmpty()) {
                         Spacer(modifier = Modifier.height(12.dp))
-                        Text(
-                            text = "Collection",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            fontWeight = FontWeight.Medium
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = "Collection",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                fontWeight = FontWeight.Medium
+                            )
+                            if (state.suggestedCollectionId != null) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(Icons.Rounded.AutoAwesome, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(13.dp))
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "Smart pick",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                         Spacer(modifier = Modifier.height(6.dp))
                         LazyRow(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -297,15 +374,9 @@ fun ShareBottomSheet(
                                 val accent = parseHexColor(col.colorHex)
                                 FilterChip(
                                     selected = selected,
-                                    onClick = {
-                                        onSelectCollection(if (selected) null else col.id)
-                                    },
+                                    onClick = { onSelectCollection(if (selected) null else col.id) },
                                     leadingIcon = {
-                                        Icon(
-                                            imageVector = collectionIcon(col.iconName),
-                                            contentDescription = null,
-                                            modifier = Modifier.size(15.dp)
-                                        )
+                                        Icon(collectionIcon(col.iconName), contentDescription = null, modifier = Modifier.size(15.dp))
                                     },
                                     label = { Text(col.name, maxLines = 1) },
                                     shape = RoundedCornerShape(50),
@@ -329,9 +400,7 @@ fun ShareBottomSheet(
                             onClick = onDismiss,
                             enabled = !state.isSaving,
                             shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
+                            modifier = Modifier.weight(1f).height(48.dp)
                         ) {
                             Text("Cancel")
                         }
@@ -341,19 +410,14 @@ fun ShareBottomSheet(
                                 haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                                 onSave()
                             },
-                            enabled = !state.isSaving && state.url.isNotBlank(),
+                            enabled = !state.isSaving && (state.url.isNotBlank() || state.entryType == EntryType.FILE),
                             shape = RoundedCornerShape(14.dp),
                             colors = if (state.isHidden) {
-                                ButtonDefaults.buttonColors(
-                                    containerColor = VaultAccent,
-                                    contentColor = Color(0xFF1A1200)
-                                )
+                                ButtonDefaults.buttonColors(containerColor = VaultAccent, contentColor = Color(0xFF1A1200))
                             } else {
                                 ButtonDefaults.buttonColors()
                             },
-                            modifier = Modifier
-                                .weight(1.5f)
-                                .height(48.dp)
+                            modifier = Modifier.weight(1.5f).height(48.dp)
                         ) {
                             if (state.isSaving) {
                                 CircularProgressIndicator(
