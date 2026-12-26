@@ -1,6 +1,7 @@
 package com.example.linkpad
 
 import android.app.Application
+import android.util.Log
 import com.example.linkpad.audio.SaveSoundPlayer
 import com.example.linkpad.data.LinkNoteRepository
 import com.example.linkpad.data.backup.BackupManager
@@ -74,14 +75,45 @@ class LinkPadApplication : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        notificationManager.ensureChannels()
-        DirectShareShortcuts.publish(this)
+
+        // Non-critical startup work guarded with try/catch and kept off the main thread for I/O
+        try {
+            notificationManager.ensureChannels()
+        } catch (t: Throwable) {
+            Log.e(TAG, "Failed to ensure notification channels", t)
+        }
 
         appScope.launch {
-            val settings = vaultPreferences.currentSettings()
-            if (settings.quickCaptureNotificationEnabled) {
-                notificationManager.showQuickCaptureBar()
+            try {
+                thumbnailStore.prepareDirectories()
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to prepare thumbnail directories", t)
+            }
+
+            try {
+                fileStore.prepareDirectories()
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to prepare file vault directories", t)
+            }
+
+            try {
+                DirectShareShortcuts.publish(this@LinkPadApplication)
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to publish Direct Share shortcuts", t)
+            }
+
+            try {
+                val settings = vaultPreferences.currentSettings()
+                if (settings.quickCaptureNotificationEnabled) {
+                    notificationManager.showQuickCaptureBar()
+                }
+            } catch (t: Throwable) {
+                Log.e(TAG, "Failed to restore quick capture bar", t)
             }
         }
+    }
+
+    companion object {
+        private const val TAG = "LinkPadStartup"
     }
 }

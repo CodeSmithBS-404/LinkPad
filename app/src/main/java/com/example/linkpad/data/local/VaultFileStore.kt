@@ -16,7 +16,7 @@ class VaultFileStore(private val context: Context) {
     val appFilesDir: File = File(context.filesDir, "app_files")
     val vaultFilesDir: File = File(context.filesDir, "vault_files")
 
-    init {
+    fun prepareDirectories() {
         ensureDirectoryWithNoMedia(appFilesDir)
         ensureDirectoryWithNoMedia(vaultFilesDir)
     }

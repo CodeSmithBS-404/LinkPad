@@ -26,26 +26,31 @@ val keystoreProperties = Properties().apply {
     }
 }
 
+val isCi = System.getenv("CI") == "true"
 val isReleaseRequested = gradle.startParameter.taskNames.any {
     it.contains("release", ignoreCase = true)
 }
 
+// Local builds read strictly from keystore.properties; CI also accepts KEYSTORE_* env vars.
 val releaseStorePath = keystoreProperties.getProperty("storeFile")?.trim()
+    ?: System.getenv("KEYSTORE_PATH")?.trim()
 val releaseStorePassword = keystoreProperties.getProperty("storePassword")?.trim()
+    ?: System.getenv("KEYSTORE_PASSWORD")?.trim()
 val releaseKeyAlias = keystoreProperties.getProperty("keyAlias")?.trim()
+    ?: System.getenv("KEY_ALIAS")?.trim()
 val releaseKeyPassword = keystoreProperties.getProperty("keyPassword")?.trim()
+    ?: System.getenv("KEY_PASSWORD")?.trim()
 val releaseStoreFile = releaseStorePath?.takeIf { it.isNotEmpty() }?.let { rootProject.file(it) }
 
-val hasValidKeystoreProperties = keystorePropertiesFile.exists() &&
-    releaseStoreFile != null &&
+val hasReleaseSigning = releaseStoreFile != null &&
     releaseStoreFile.exists() &&
     !releaseStorePassword.isNullOrEmpty() &&
     !releaseKeyAlias.isNullOrEmpty() &&
     !releaseKeyPassword.isNullOrEmpty()
 
-if (isReleaseRequested && !hasValidKeystoreProperties) {
+if (isReleaseRequested && !hasReleaseSigning && !isCi) {
     throw GradleException(
-        "Release build requires keystore.properties pointing to an existing release keystore " +
+        "Local release build requires keystore.properties pointing to an existing release keystore " +
             "(e.g. linkpad-release.jks). Refusing to fall back to debug signing."
     )
 }
@@ -67,7 +72,7 @@ android {
     }
 
     signingConfigs {
-        if (hasValidKeystoreProperties) {
+        if (hasReleaseSigning) {
             create("release") {
                 storeFile = releaseStoreFile
                 storePassword = releaseStorePassword
@@ -88,8 +93,10 @@ android {
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro"
             )
-            if (hasValidKeystoreProperties) {
-                signingConfig = signingConfigs.getByName("release")
+            signingConfig = when {
+                hasReleaseSigning -> signingConfigs.getByName("release")
+                isCi -> signingConfigs.getByName("debug")
+                else -> null
             }
         }
     }

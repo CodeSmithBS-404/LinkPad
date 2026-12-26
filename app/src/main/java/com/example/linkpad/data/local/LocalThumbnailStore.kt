@@ -18,7 +18,7 @@ class LocalThumbnailStore(
     private val normalDir = File(context.filesDir, "thumbs")
     private val vaultDir = File(context.filesDir, "vault_thumbs")
 
-    init {
+    fun prepareDirectories() {
         ensureDirectoryWithNoMedia(normalDir)
         ensureDirectoryWithNoMedia(vaultDir)
     }

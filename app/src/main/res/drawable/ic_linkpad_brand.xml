@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Obsidian-indigo gradient background (rounded square) -->
+    <path android:pathData="M24,4 H84 C95.05,4 104,12.95 104,24 V84 C104,95.05 95.05,104 84,104 H24 C12.95,104 4,95.05 4,84 V24 C4,12.95 12.95,4 24,4 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="104"
+                android:endY="104"
+                android:startX="4"
+                android:startY="4"
+                android:type="linear">
+                <item android:color="#FF0E1220" android:offset="0.0" />
+                <item android:color="#FF151C34" android:offset="0.55" />
+                <item android:color="#FF1B2542" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Folded Notepad / Bookmark Base -->
+    <path android:pathData="M34,24 H65 L76,35 V78 C76,81.9 72.9,85 69,85 H39 C35.1,85 32,81.9 32,78 V31 C32,27.1 32.9,24 34,24 Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="76"
+                android:endY="85"
+                android:startX="32"
+                android:startY="24"
+                android:type="linear">
+                <item android:color="#FF253257" android:offset="0.0" />
+                <item android:color="#FF18223D" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Bookmark Outline Glow -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M39,24 H65 L76,35 V78 C76,81.9 72.9,85 69,85 H39 C35.1,85 32,81.9 32,78 V31 C32,27.1 35.1,24 39,24 Z"
+        android:strokeWidth="3.0"
+        android:strokeLineJoin="round">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="76"
+                android:endY="85"
+                android:startX="32"
+                android:startY="24"
+                android:type="linear">
+                <item android:color="#FF60A5FA" android:offset="0.0" />
+                <item android:color="#FF818CF8" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Folded corner flap -->
+    <path
+        android:fillColor="#FF60A5FA"
+        android:fillAlpha="0.35"
+        android:pathData="M65,24 V32 C65,33.7 66.3,35 68,35 H76 Z" />
+
+    <!-- Upper-right link -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M52,55 L59,48 C62,45 66.8,45 69.8,48 C72.8,51 72.8,55.8 69.8,58.8 L62.8,65.8 C60.5,68.1 57,68.5 54.2,67"
+        android:strokeColor="#FF60A5FA"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.6" />
+
+    <!-- Lower-left link -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M56,57 L49,64 C46,67 41.2,67 38.2,64 C35.2,61 35.2,56.2 38.2,53.2 L45.2,46.2 C47.5,43.9 51,43.5 53.8,45"
+        android:strokeColor="#FFA5B4FC"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="4.6" />
+
+    <!-- Accent note line -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M43,75 H65"
+        android:strokeAlpha="0.7"
+        android:strokeColor="#FF818CF8"
+        android:strokeLineCap="round"
+        android:strokeWidth="3.0" />
+</vector>

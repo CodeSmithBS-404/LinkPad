@@ -220,7 +220,7 @@ fun LinkPadMainScreen(
                                 )
                             ) {
                                 Image(
-                                    painter = painterResource(R.mipmap.ic_launcher),
+                                    painter = painterResource(R.drawable.ic_linkpad_brand),
                                     contentDescription = "LinkPad",
                                     modifier = Modifier
                                         .size(32.dp)
@@ -758,7 +758,7 @@ private fun EmptyNotepadState(
                 contentAlignment = Alignment.Center
             ) {
                 Image(
-                    painter = painterResource(R.mipmap.ic_launcher),
+                    painter = painterResource(R.drawable.ic_linkpad_brand),
                     contentDescription = "LinkPad",
                     modifier = Modifier
                         .size(56.dp)
