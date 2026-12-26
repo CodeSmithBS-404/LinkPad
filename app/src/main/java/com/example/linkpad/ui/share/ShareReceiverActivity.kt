@@ -17,6 +17,8 @@ import androidx.lifecycle.lifecycleScope
 import com.example.linkpad.LinkPadApplication
 import com.example.linkpad.data.metadata.PlatformDetector
 import com.example.linkpad.data.metadata.UrlExtractor
+import com.example.linkpad.data.model.EntryType
+import com.example.linkpad.data.preferences.AppSettings
 import com.example.linkpad.ui.theme.LinkPadTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -58,12 +60,8 @@ class ShareReceiverActivity : ComponentActivity() {
         }
 
         setContent {
-            val settings by app.vaultPreferences.settingsFlow.collectAsStateWithLifecycle(
-                initialValue = com.example.linkpad.data.preferences.AppSettings()
-            )
-            val collections by app.repository.observeCollections().collectAsStateWithLifecycle(
-                initialValue = emptyList()
-            )
+            val settings by app.vaultPreferences.settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettings())
+            val collections by app.repository.observeCollections().collectAsStateWithLifecycle(initialValue = emptyList())
 
             LinkPadTheme(dynamicColor = settings.dynamicColorEnabled) {
                 if (initializedUrl) {
@@ -157,11 +155,12 @@ class ShareReceiverActivity : ComponentActivity() {
     private fun saveAndFinish() {
         if (uiState.isSaving || uiState.savedSuccess) return
         uiState = uiState.copy(isSaving = true)
-        val repository = (application as LinkPadApplication).repository
+        val app = application as LinkPadApplication
         val current = uiState
 
         lifecycleScope.launch {
-            repository.saveNote(
+            val settings = app.vaultPreferences.currentSettings()
+            val savedId = app.repository.saveNote(
                 url = current.url,
                 title = current.title.ifBlank {
                     PlatformDetector.fallbackTitle(current.url, current.platform)
@@ -169,10 +168,19 @@ class ShareReceiverActivity : ComponentActivity() {
                 note = current.note,
                 thumbnailUrl = current.thumbnailUrl,
                 platform = current.platform.storageKey,
+                entryType = EntryType.LINK,
                 collectionId = current.selectedCollectionId,
                 isHidden = current.isHidden,
                 createdAt = current.createdAt
             )
+            if (current.isHidden) {
+                app.saveSoundPlayer.playVaultAction(settings.soundPreset)
+            } else {
+                app.saveSoundPlayer.play(settings.soundPreset)
+            }
+            app.repository.getNoteById(savedId)?.let { entity ->
+                app.notificationManager.showSavedNotification(entity, settings.hideContentOnLockscreen)
+            }
             uiState = uiState.copy(isSaving = false, savedSuccess = true)
             delay(650.milliseconds)
             finish()

@@ -1,6 +1,8 @@
 package com.example.linkpad.ui.vault
 
 import android.view.WindowManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -26,6 +28,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.automirrored.rounded.Sort
+import androidx.compose.material.icons.rounded.AttachFile
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Lock
@@ -35,6 +39,7 @@ import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,10 +71,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.linkpad.audio.SaveSoundPlayer
 import com.example.linkpad.data.LinkNoteRepository
-import com.example.linkpad.data.metadata.PlatformFilter
+import com.example.linkpad.data.model.EntryType
+import com.example.linkpad.data.model.FeedFilter
 import com.example.linkpad.data.preferences.AppSettings
 import com.example.linkpad.data.preferences.VaultPreferences
+import com.example.linkpad.domain.NaturalSortComparator
+import com.example.linkpad.ui.components.SortBottomSheet
 import com.example.linkpad.ui.components.SwipeableLinkNoteCard
 import com.example.linkpad.ui.main.copyUrlToClipboard
 import com.example.linkpad.ui.main.openExternalUrl
@@ -86,6 +95,7 @@ import kotlin.time.Duration.Companion.milliseconds
 fun HiddenVaultScreen(
     repository: LinkNoteRepository,
     preferences: VaultPreferences,
+    soundPlayer: SaveSoundPlayer,
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     onOpenDetail: (Long) -> Unit,
@@ -111,13 +121,39 @@ fun HiddenVaultScreen(
     var errorText by remember { mutableStateOf<String?>(null) }
 
     var searchQuery by remember { mutableStateOf("") }
-    var selectedFilter by remember { mutableStateOf(PlatformFilter.ALL) }
+    var selectedFilter by remember { mutableStateOf(FeedFilter.ALL) }
     var selectedIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
     var retryingIds by remember { mutableStateOf<Set<Long>>(emptySet()) }
+    var showSortSheet by remember { mutableStateOf(false) }
+
+    val privateFileLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val meta = repository.fileStore.importFromUri(uri, isHidden = true)
+                if (meta != null) {
+                    repository.saveNote(
+                        url = null,
+                        title = meta.displayName,
+                        note = "",
+                        thumbnailUrl = null,
+                        platform = "WEB",
+                        entryType = EntryType.FILE,
+                        attachments = listOf(meta),
+                        isHidden = true
+                    )
+                    soundPlayer.playVaultAction(settings.soundPreset)
+                    snackbarHostState.showSnackbar("Imported private file")
+                } else {
+                    snackbarHostState.showSnackbar("Couldn't import file")
+                }
+            }
+        }
+    }
 
     val biometricAvailable = remember(context) { canUseBiometric(context) }
 
-    // Apply FLAG_SECURE while inside Hidden Vault; remove on exit
     DisposableEffect(activity) {
         activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         onDispose {
@@ -125,7 +161,6 @@ fun HiddenVaultScreen(
         }
     }
 
-    // Auto-lock immediately when app goes to background (ON_STOP)
     DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_STOP) {
@@ -145,6 +180,7 @@ fun HiddenVaultScreen(
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         unlockAnimating = true
         scope.launch {
+            soundPlayer.playVaultAction(settings.soundPreset)
             delay(260.milliseconds)
             isUnlocked = true
         }
@@ -158,7 +194,7 @@ fun HiddenVaultScreen(
             title = "Unlock Hidden Vault",
             subtitle = "Use fingerprint, face, or fall back to your PIN",
             onSuccess = { triggerUnlock() },
-            onFailure = { /* Stay on PIN pad */ }
+            onFailure = { }
         )
     }
 
@@ -178,9 +214,7 @@ fun HiddenVaultScreen(
                 containerColor = MaterialTheme.colorScheme.background,
                 topBar = {
                     TopAppBar(
-                        colors = TopAppBarDefaults.topAppBarColors(
-                            containerColor = MaterialTheme.colorScheme.background
-                        ),
+                        colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                         navigationIcon = {
                             IconButton(onClick = onBack) {
                                 Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -191,28 +225,23 @@ fun HiddenVaultScreen(
                 }
             ) { innerPadding ->
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding),
+                    modifier = Modifier.fillMaxSize().padding(innerPadding),
                     contentAlignment = Alignment.Center
                 ) {
                     if (!settings.hasPinConfigured) {
                         val activeLen = if (setupConfirming) pinInput.length else setupFirstPin.length
                         PinPadContent(
                             title = if (setupConfirming) "Confirm Vault PIN" else "Set Up Vault PIN",
-                            subtitle = if (setupConfirming) "Re-enter your 4-digit PIN" else "Create a 4-digit PIN to protect hidden links",
+                            subtitle = if (setupConfirming) "Re-enter your 4-digit PIN" else "Create a 4-digit PIN to protect hidden items",
                             enteredLength = activeLen,
                             isUnlocked = unlockAnimating,
                             errorText = errorText,
-                            showBiometricButton = false,
                             onDigit = { digit ->
                                 errorText = null
                                 if (!setupConfirming) {
                                     if (setupFirstPin.length < 4) {
                                         setupFirstPin += digit
-                                        if (setupFirstPin.length == 4) {
-                                            setupConfirming = true
-                                        }
+                                        if (setupFirstPin.length == 4) setupConfirming = true
                                     }
                                 } else {
                                     if (pinInput.length < 4) {
@@ -236,11 +265,8 @@ fun HiddenVaultScreen(
                             },
                             onBackspace = {
                                 errorText = null
-                                if (setupConfirming) {
-                                    pinInput = pinInput.dropLast(1)
-                                } else {
-                                    setupFirstPin = setupFirstPin.dropLast(1)
-                                }
+                                if (setupConfirming) pinInput = pinInput.dropLast(1)
+                                else setupFirstPin = setupFirstPin.dropLast(1)
                             }
                         )
                     } else {
@@ -278,28 +304,39 @@ fun HiddenVaultScreen(
                 }
             }
         } else {
-            val filtered = remember(hiddenNotes, searchQuery, selectedFilter) {
+            val filtered = remember(hiddenNotes, searchQuery, selectedFilter, settings.sortMode) {
                 val q = searchQuery.trim()
-                hiddenNotes.filter { note ->
-                    val matchPlat = selectedFilter.matches(note.platform)
+                val matching = hiddenNotes.filter { note ->
+                    val matchFilter = selectedFilter.matches(note.entryType, note.platform)
                     val matchQ = q.isEmpty() ||
                         note.title.contains(q, ignoreCase = true) ||
                         note.note.contains(q, ignoreCase = true) ||
-                        note.url.contains(q, ignoreCase = true)
-                    matchPlat && matchQ
+                        note.url.orEmpty().contains(q, ignoreCase = true)
+                    matchFilter && matchQ
                 }
+                NaturalSortComparator.sortEntities(matching, settings.sortMode)
             }
             val inSelectionMode = selectedIds.isNotEmpty()
 
             Scaffold(
                 containerColor = MaterialTheme.colorScheme.background,
                 snackbarHost = { SnackbarHost(snackbarHostState) },
+                floatingActionButton = {
+                    if (!inSelectionMode) {
+                        FloatingActionButton(
+                            onClick = { privateFileLauncher.launch(arrayOf("*/*")) },
+                            containerColor = VaultAccent,
+                            contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Icon(Icons.Rounded.AttachFile, contentDescription = "Import Private File")
+                        }
+                    }
+                },
                 topBar = {
                     if (inSelectionMode) {
                         TopAppBar(
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = VaultAccent.copy(alpha = 0.2f)
-                            ),
+                            colors = TopAppBarDefaults.topAppBarColors(containerColor = VaultAccent.copy(alpha = 0.2f)),
                             navigationIcon = {
                                 IconButton(onClick = { selectedIds = emptySet() }) {
                                     Icon(Icons.Rounded.Close, contentDescription = "Clear selection")
@@ -323,25 +360,19 @@ fun HiddenVaultScreen(
                                     onClick = {
                                         val ids = selectedIds.toList()
                                         scope.launch {
-                                            repository.deleteNotesBatch(ids)
+                                            repository.trashBatch(ids)
                                             selectedIds = emptySet()
-                                            snackbarHostState.showSnackbar("Deleted ${ids.size} hidden links")
+                                            snackbarHostState.showSnackbar("Moved ${ids.size} to Recycle Bin")
                                         }
                                     }
                                 ) {
-                                    Icon(
-                                        Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Delete selected",
-                                        tint = MaterialTheme.colorScheme.error
-                                    )
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Trash selected", tint = MaterialTheme.colorScheme.error)
                                 }
                             }
                         )
                     } else {
                         TopAppBar(
-                            colors = TopAppBarDefaults.topAppBarColors(
-                                containerColor = MaterialTheme.colorScheme.background
-                            ),
+                            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                             navigationIcon = {
                                 IconButton(onClick = onBack) {
                                     Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
@@ -358,6 +389,9 @@ fun HiddenVaultScreen(
                                 }
                             },
                             actions = {
+                                IconButton(onClick = { showSortSheet = true }) {
+                                    Icon(Icons.AutoMirrored.Rounded.Sort, contentDescription = "Sort vault")
+                                }
                                 IconButton(
                                     onClick = {
                                         isUnlocked = false
@@ -365,22 +399,14 @@ fun HiddenVaultScreen(
                                         pinInput = ""
                                     }
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Lock,
-                                        contentDescription = "Lock vault",
-                                        tint = VaultAccent
-                                    )
+                                    Icon(Icons.Rounded.Lock, contentDescription = "Lock vault", tint = VaultAccent)
                                 }
                             }
                         )
                     }
                 }
             ) { innerPadding ->
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(innerPadding)
-                ) {
+                Column(modifier = Modifier.fillMaxSize().padding(innerPadding)) {
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
@@ -399,9 +425,7 @@ fun HiddenVaultScreen(
                             focusedContainerColor = MaterialTheme.colorScheme.surface,
                             unfocusedContainerColor = MaterialTheme.colorScheme.surface
                         ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp)
                     )
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -410,7 +434,7 @@ fun HiddenVaultScreen(
                         contentPadding = PaddingValues(horizontal = 16.dp),
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        items(PlatformFilter.entries) { filter ->
+                        items(FeedFilter.entries) { filter ->
                             FilterChip(
                                 selected = selectedFilter == filter,
                                 onClick = { selectedFilter = filter },
@@ -428,27 +452,20 @@ fun HiddenVaultScreen(
 
                     if (filtered.isEmpty()) {
                         Column(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(horizontal = 32.dp),
+                            modifier = Modifier.fillMaxSize().padding(horizontal = 32.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center
                         ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Shield,
-                                contentDescription = null,
-                                tint = VaultAccent,
-                                modifier = Modifier.size(56.dp)
-                            )
+                            Icon(Icons.Rounded.Shield, contentDescription = null, tint = VaultAccent, modifier = Modifier.size(56.dp))
                             Spacer(modifier = Modifier.height(14.dp))
                             Text(
-                                text = if (hiddenNotes.isEmpty()) "Your vault is empty" else "No matching hidden links",
+                                text = if (hiddenNotes.isEmpty()) "Your vault is empty" else "No matching vault items",
                                 style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Swipe left on any link in your main feed or choose \"Save to Hidden Vault\" from Android's Share Sheet.",
+                                text = "Swipe left on any item in Main, share via \"Save to Hidden Vault\", or tap the paperclip button to import private files.",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 textAlign = TextAlign.Center
@@ -456,7 +473,7 @@ fun HiddenVaultScreen(
                         }
                     } else {
                         LazyColumn(
-                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 92.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -483,15 +500,19 @@ fun HiddenVaultScreen(
                                         selectedIds = if (item.id in selectedIds) selectedIds - item.id else selectedIds + item.id
                                     },
                                     onOpen = {
-                                        openExternalUrl(context, item.url) { msg ->
-                                            scope.launch { snackbarHostState.showSnackbar(msg) }
-                                        }
+                                        item.url?.let { url ->
+                                            openExternalUrl(context, url) { msg ->
+                                                scope.launch { snackbarHostState.showSnackbar(msg) }
+                                            }
+                                        } ?: onOpenDetail(item.id)
                                     },
                                     onCopyUrl = {
-                                        copyUrlToClipboard(context, item.url)
-                                        scope.launch { snackbarHostState.showSnackbar("URL copied") }
+                                        item.url?.let { url ->
+                                            copyUrlToClipboard(context, url)
+                                            scope.launch { snackbarHostState.showSnackbar("URL copied") }
+                                        }
                                     },
-                                    onTogglePin = { /* Hidden vault stays flat */ },
+                                    onTogglePin = { },
                                     onMoveVault = {
                                         scope.launch {
                                             repository.setHidden(item, hidden = false)
@@ -499,7 +520,7 @@ fun HiddenVaultScreen(
                                         }
                                     },
                                     onRetryFetch = {
-                                        if (item.id !in retryingIds) {
+                                        if (item.id !in retryingIds && !item.url.isNullOrBlank()) {
                                             scope.launch {
                                                 retryingIds = retryingIds + item.id
                                                 try {
@@ -513,9 +534,12 @@ fun HiddenVaultScreen(
                                     },
                                     onDelete = {
                                         scope.launch {
-                                            repository.deleteNote(item, deleteFile = true)
-                                            snackbarHostState.showSnackbar("Deleted")
+                                            repository.moveToTrash(item)
+                                            snackbarHostState.showSnackbar("Moved to Recycle Bin")
                                         }
+                                    },
+                                    onToggleChecklistItem = { checkId ->
+                                        scope.launch { repository.toggleChecklistItem(item, checkId) }
                                     },
                                     modifier = Modifier.animateItem(
                                         placementSpec = spring(
@@ -530,5 +554,15 @@ fun HiddenVaultScreen(
                 }
             }
         }
+    }
+
+    if (showSortSheet) {
+        SortBottomSheet(
+            currentMode = settings.sortMode,
+            onSelectMode = { mode ->
+                scope.launch { preferences.setSortMode(mode) }
+            },
+            onDismiss = { showSortSheet = false }
+        )
     }
 }

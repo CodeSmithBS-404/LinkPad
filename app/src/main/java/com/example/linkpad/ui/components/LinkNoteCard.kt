@@ -9,6 +9,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -29,18 +30,26 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material.icons.automirrored.rounded.StickyNote2
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.EditNote
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.AttachFile
+import androidx.compose.material.icons.rounded.CheckBox
+import androidx.compose.material.icons.rounded.CheckBoxOutlineBlank
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Checklist
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.MoreVert
+import androidx.compose.material.icons.rounded.PictureAsPdf
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material3.Card
@@ -66,17 +75,24 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.linkpad.data.local.CollectionEntity
 import com.example.linkpad.data.local.LinkNoteEntity
 import com.example.linkpad.data.metadata.Platform
+import com.example.linkpad.data.model.AttachmentMeta
+import com.example.linkpad.data.model.ChecklistItem
+import com.example.linkpad.data.model.EntryJsonCodec
+import com.example.linkpad.data.model.EntryType
 import com.example.linkpad.ui.theme.VaultAccent
 import com.example.linkpad.util.DateTimeFormatter
 
@@ -100,6 +116,7 @@ fun SwipeableLinkNoteCard(
     onMoveVault: () -> Unit,
     onRetryFetch: () -> Unit,
     onDelete: () -> Unit,
+    onToggleChecklistItem: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val haptics = LocalHapticFeedback.current
@@ -123,6 +140,7 @@ fun SwipeableLinkNoteCard(
             onMoveVault = onMoveVault,
             onRetryFetch = onRetryFetch,
             onDelete = onDelete,
+            onToggleChecklistItem = onToggleChecklistItem,
             modifier = modifier
         )
         return
@@ -241,7 +259,8 @@ fun SwipeableLinkNoteCard(
             onTogglePin = onTogglePin,
             onMoveVault = onMoveVault,
             onRetryFetch = onRetryFetch,
-            onDelete = onDelete
+            onDelete = onDelete,
+            onToggleChecklistItem = onToggleChecklistItem
         )
     }
 }
@@ -266,10 +285,17 @@ fun LinkNoteCard(
     onMoveVault: () -> Unit,
     onRetryFetch: () -> Unit,
     onDelete: () -> Unit,
+    onToggleChecklistItem: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val entryType = remember(item.entryType) { EntryType.fromKey(item.entryType) }
     val platform = remember(item.platform) { Platform.fromKey(item.platform) }
     val formattedDate = remember(item.createdAt) { DateTimeFormatter.formatTimestamp(item.createdAt) }
+    val checklistItems = remember(item.checklistJson) { EntryJsonCodec.decodeChecklist(item.checklistJson) }
+    val attachments = remember(item.attachmentPathsJson) { EntryJsonCodec.decodeAttachments(item.attachmentPathsJson) }
+    val colorTag = remember(item.colorTagHex) { item.colorTagHex?.let { parseHexColor(it) } }
+    val haptics = LocalHapticFeedback.current
+
     val interactionSource = remember { MutableInteractionSource() }
     val isPressed by interactionSource.collectIsPressedAsState()
     val scale by animateFloatAsState(
@@ -281,6 +307,16 @@ fun LinkNoteCard(
         label = "pressScale"
     )
     var menuExpanded by remember { mutableStateOf(false) }
+
+    val cardBgColor = when {
+        isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
+        colorTag != null -> androidx.compose.ui.graphics.lerp(
+            MaterialTheme.colorScheme.surface,
+            colorTag,
+            0.08f
+        )
+        else -> MaterialTheme.colorScheme.surface
+    }
 
     val thumbShape = RoundedCornerShape(
         topStart = if (isGridMode) 16.dp else 20.dp,
@@ -333,18 +369,13 @@ fun LinkNoteCard(
                 onLongClick = onLongClick
             ),
         shape = RoundedCornerShape(if (isGridMode) 16.dp else 20.dp),
-        colors = CardDefaults.cardColors(
-            containerColor = if (isSelected) {
-                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
-            } else {
-                MaterialTheme.colorScheme.surface
-            }
-        ),
+        colors = CardDefaults.cardColors(containerColor = cardBgColor),
         border = BorderStroke(
             width = if (isSelected || item.isPinned) 1.5.dp else 1.dp,
             color = when {
                 isSelected -> MaterialTheme.colorScheme.primary
                 item.isPinned -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                colorTag != null -> colorTag.copy(alpha = 0.4f)
                 isVaultMode -> VaultAccent.copy(alpha = 0.25f)
                 else -> MaterialTheme.colorScheme.outlineVariant
             }
@@ -352,60 +383,33 @@ fun LinkNoteCard(
         elevation = CardDefaults.cardElevation(defaultElevation = if (item.isPinned || isSelected) 2.dp else 0.5.dp)
     ) {
         Column {
-            Box(modifier = thumbnailModifier) {
-                LinkThumbnail(
-                    localThumbnailPath = item.localThumbnailPath,
-                    thumbnailUrl = item.thumbnailUrl,
-                    platform = platform,
-                    url = item.url,
-                    title = item.title,
-                    isLoading = isRetrying,
-                    compact = isGridMode,
-                    modifier = Modifier.matchParentSize()
+            // Top visual area depends on entryType
+            if (entryType == EntryType.LINK) {
+                Box(modifier = thumbnailModifier) {
+                    LinkThumbnail(
+                        localThumbnailPath = item.localThumbnailPath,
+                        thumbnailUrl = item.thumbnailUrl,
+                        platform = platform,
+                        url = item.url.orEmpty(),
+                        title = item.title,
+                        isLoading = isRetrying,
+                        compact = isGridMode,
+                        modifier = Modifier.matchParentSize()
+                    )
+                    CardOverlays(
+                        isPinned = item.isPinned,
+                        isSelected = isSelected,
+                        inSelectionMode = inSelectionMode,
+                        isGridMode = isGridMode
+                    )
+                }
+            } else if (colorTag != null) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(5.dp)
+                        .background(colorTag)
                 )
-
-                if (inSelectionMode) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
-                            .padding(8.dp),
-                        shape = CircleShape,
-                        color = if (isSelected) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            Color.Black.copy(alpha = 0.45f)
-                        }
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Selected",
-                            tint = if (isSelected) Color.White else Color.White.copy(alpha = 0.6f),
-                            modifier = Modifier
-                                .padding(3.dp)
-                                .size(20.dp)
-                        )
-                    }
-                }
-
-                if (item.isPinned && !inSelectionMode) {
-                    Surface(
-                        modifier = Modifier
-                            .align(Alignment.TopEnd)
-                            .padding(8.dp),
-                        shape = CircleShape,
-                        color = MaterialTheme.colorScheme.primary,
-                        shadowElevation = 2.dp
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.PushPin,
-                            contentDescription = "Pinned",
-                            tint = Color.White,
-                            modifier = Modifier
-                                .padding(5.dp)
-                                .size(if (isGridMode) 12.dp else 14.dp)
-                        )
-                    }
-                }
             }
 
             Column(
@@ -414,37 +418,32 @@ fun LinkNoteCard(
                     .padding(horizontal = if (isGridMode) 10.dp else 14.dp)
                     .padding(top = if (isGridMode) 8.dp else 12.dp, bottom = 4.dp)
             ) {
-                if (isGridMode) {
+                // Header badges + timestamp
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
                     FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.weight(1f, fill = false)
                     ) {
-                        PlatformBadge(platform = platform, compact = true)
+                        if (entryType == EntryType.LINK) {
+                            PlatformBadge(platform = platform, compact = isGridMode)
+                        } else {
+                            EntryTypeBadge(entryType = entryType, accent = colorTag ?: MaterialTheme.colorScheme.primary)
+                        }
                         collection?.let { CollectionBadge(collection = it) }
                     }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = formattedDate,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp),
-                            modifier = Modifier.weight(1f, fill = false)
-                        ) {
-                            PlatformBadge(platform = platform)
-                            collection?.let { CollectionBadge(collection = it) }
-                        }
-                        Spacer(modifier = Modifier.width(6.dp))
+                    if (entryType != EntryType.LINK && (item.isPinned || inSelectionMode)) {
+                        Icon(
+                            imageVector = if (inSelectionMode) Icons.Rounded.CheckCircle else Icons.Rounded.PushPin,
+                            contentDescription = null,
+                            tint = if (isSelected || item.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    } else if (!isGridMode) {
                         Text(
                             text = formattedDate,
                             style = MaterialTheme.typography.labelSmall,
@@ -452,6 +451,17 @@ fun LinkNoteCard(
                             maxLines = 1
                         )
                     }
+                }
+
+                if (isGridMode) {
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = formattedDate,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                 }
 
                 Spacer(modifier = Modifier.height(if (isGridMode) 6.dp else 8.dp))
@@ -466,36 +476,114 @@ fun LinkNoteCard(
                     modifier = titleModifier
                 )
 
-                if (item.note.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
+                // Inline interactive checklist preview directly on card
+                if (entryType == EntryType.CHECKLIST && checklistItems.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val previewItems = checklistItems.take(if (isGridMode) 3 else 4)
+                    val checkedCount = checklistItems.count { it.isChecked }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        previewItems.forEach { checkItem ->
+                            ChecklistPreviewRow(
+                                item = checkItem,
+                                onToggle = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onToggleChecklistItem(checkItem.id)
+                                }
+                            )
+                        }
+                        val remaining = checklistItems.size - previewItems.size
+                        Text(
+                            text = buildString {
+                                append("$checkedCount/${checklistItems.size} done")
+                                if (remaining > 0) append(" • +$remaining more")
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // File attachment preview badge
+                if (attachments.isNotEmpty()) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val first = attachments.first()
                     Surface(
                         shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
-                            modifier = Modifier.padding(
-                                horizontal = if (isGridMode) 7.dp else 10.dp,
-                                vertical = if (isGridMode) 5.dp else 7.dp
-                            ),
-                            verticalAlignment = Alignment.Top
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = Icons.AutoMirrored.Rounded.StickyNote2,
+                                imageVector = attachmentIcon(first),
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier
-                                    .padding(top = 1.dp)
-                                    .size(if (isGridMode) 12.dp else 14.dp)
+                                modifier = Modifier.size(18.dp)
                             )
-                            Spacer(modifier = Modifier.width(if (isGridMode) 4.dp else 6.dp))
+                            Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = item.note,
-                                style = if (isGridMode) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = if (isGridMode) 2 else 3,
-                                overflow = TextOverflow.Ellipsis
+                                text = first.displayName,
+                                style = MaterialTheme.typography.bodySmall,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
                             )
+                            if (attachments.size > 1) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "+${attachments.size - 1}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // Note body preview
+                if (item.note.isNotBlank()) {
+                    Spacer(modifier = Modifier.height(6.dp))
+                    if (entryType == EntryType.NOTE) {
+                        Text(
+                            text = item.note,
+                            style = if (isGridMode) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = if (isGridMode) 4 else 5,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    } else {
+                        Surface(
+                            shape = RoundedCornerShape(10.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(
+                                    horizontal = if (isGridMode) 7.dp else 10.dp,
+                                    vertical = if (isGridMode) 5.dp else 7.dp
+                                ),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.StickyNote2,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier
+                                        .padding(top = 1.dp)
+                                        .size(if (isGridMode) 12.dp else 14.dp)
+                                )
+                                Spacer(modifier = Modifier.width(if (isGridMode) 4.dp else 6.dp))
+                                Text(
+                                    text = item.note,
+                                    style = if (isGridMode) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = if (isGridMode) 2 else 3,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
                 }
@@ -535,22 +623,34 @@ fun LinkNoteCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    IconButton(onClick = onOpen, modifier = Modifier.size(if (isGridMode) 34.dp else 40.dp)) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
-                            contentDescription = "Open link",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(if (isGridMode) 16.dp else 19.dp)
-                        )
+                    if (!item.url.isNullOrBlank()) {
+                        IconButton(onClick = onOpen, modifier = Modifier.size(if (isGridMode) 34.dp else 40.dp)) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Rounded.OpenInNew,
+                                contentDescription = "Open link",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(if (isGridMode) 16.dp else 19.dp)
+                            )
+                        }
+                        IconButton(onClick = onCopyUrl, modifier = Modifier.size(if (isGridMode) 34.dp else 40.dp)) {
+                            Icon(
+                                imageVector = Icons.Rounded.ContentCopy,
+                                contentDescription = "Copy URL",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(if (isGridMode) 15.dp else 18.dp)
+                            )
+                        }
+                    } else {
+                        IconButton(onClick = onClick, modifier = Modifier.size(if (isGridMode) 34.dp else 40.dp)) {
+                            Icon(
+                                imageVector = Icons.Outlined.EditNote,
+                                contentDescription = "Open editor",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(if (isGridMode) 17.dp else 20.dp)
+                            )
+                        }
                     }
-                    IconButton(onClick = onCopyUrl, modifier = Modifier.size(if (isGridMode) 34.dp else 40.dp)) {
-                        Icon(
-                            imageVector = Icons.Rounded.ContentCopy,
-                            contentDescription = "Copy URL",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier.size(if (isGridMode) 15.dp else 18.dp)
-                        )
-                    }
+
                     if (!isVaultMode) {
                         IconButton(onClick = onTogglePin, modifier = Modifier.size(if (isGridMode) 34.dp else 40.dp)) {
                             Icon(
@@ -561,25 +661,15 @@ fun LinkNoteCard(
                             )
                         }
                     }
-                    if (!isGridMode) {
-                        IconButton(onClick = onClick, modifier = Modifier.size(40.dp)) {
-                            Icon(
-                                imageVector = Icons.Outlined.EditNote,
-                                contentDescription = "Open detail editor",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(21.dp)
-                            )
-                        }
+
+                    if (!isGridMode && entryType == EntryType.LINK) {
                         IconButton(
                             onClick = onRetryFetch,
                             enabled = !isRetrying,
                             modifier = Modifier.size(40.dp)
                         ) {
                             if (isRetrying) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(16.dp),
-                                    strokeWidth = 2.dp
-                                )
+                                CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
                             } else {
                                 Icon(
                                     imageVector = Icons.Rounded.Refresh,
@@ -590,6 +680,7 @@ fun LinkNoteCard(
                             }
                         }
                     }
+
                     Box {
                         IconButton(
                             onClick = { menuExpanded = true },
@@ -622,7 +713,7 @@ fun LinkNoteCard(
                                     onMoveVault()
                                 }
                             )
-                            if (isGridMode) {
+                            if (isGridMode && entryType == EntryType.LINK) {
                                 DropdownMenuItem(
                                     text = { Text(if (isRetrying) "Fetching..." else "Retry thumbnail") },
                                     enabled = !isRetrying,
@@ -634,7 +725,7 @@ fun LinkNoteCard(
                                 )
                             }
                             DropdownMenuItem(
-                                text = { Text("Delete", color = MaterialTheme.colorScheme.error) },
+                                text = { Text("Move to Trash", color = MaterialTheme.colorScheme.error) },
                                 leadingIcon = {
                                     Icon(
                                         imageVector = if (isGridMode) Icons.Rounded.DeleteOutline else Icons.Outlined.DeleteOutline,
@@ -653,4 +744,125 @@ fun LinkNoteCard(
             }
         }
     }
+}
+
+@Composable
+private fun EntryTypeBadge(entryType: EntryType, accent: Color) {
+    val icon = when (entryType) {
+        EntryType.NOTE -> Icons.Rounded.Description
+        EntryType.CHECKLIST -> Icons.Rounded.Checklist
+        EntryType.FILE -> Icons.Rounded.AttachFile
+        EntryType.LINK -> Icons.Rounded.Description
+    }
+    Surface(
+        shape = RoundedCornerShape(50),
+        color = accent.copy(alpha = 0.16f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = accent,
+                modifier = Modifier.size(12.dp)
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = entryType.label,
+                style = MaterialTheme.typography.labelSmall,
+                color = accent,
+                fontWeight = FontWeight.SemiBold
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChecklistPreviewRow(
+    item: ChecklistItem,
+    onToggle: () -> Unit
+) {
+    val textAlpha by animateFloatAsState(
+        targetValue = if (item.isChecked) 0.55f else 1f,
+        label = "checkAlpha"
+    )
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onToggle)
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            imageVector = if (item.isChecked) Icons.Rounded.CheckBox else Icons.Rounded.CheckBoxOutlineBlank,
+            contentDescription = if (item.isChecked) "Uncheck" else "Check",
+            tint = if (item.isChecked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(6.dp))
+        Text(
+            text = item.text,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurface,
+            textDecoration = if (item.isChecked) TextDecoration.LineThrough else TextDecoration.None,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.alpha(textAlpha)
+        )
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.BoxScope.CardOverlays(
+    isPinned: Boolean,
+    isSelected: Boolean,
+    inSelectionMode: Boolean,
+    isGridMode: Boolean
+) {
+    if (inSelectionMode) {
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopStart)
+                .padding(8.dp),
+            shape = CircleShape,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else Color.Black.copy(alpha = 0.45f)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.CheckCircle,
+                contentDescription = "Selected",
+                tint = if (isSelected) Color.White else Color.White.copy(alpha = 0.6f),
+                modifier = Modifier
+                    .padding(3.dp)
+                    .size(20.dp)
+            )
+        }
+    }
+    if (isPinned && !inSelectionMode) {
+        Surface(
+            modifier = Modifier
+                .align(Alignment.TopEnd)
+                .padding(8.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary,
+            shadowElevation = 2.dp
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.PushPin,
+                contentDescription = "Pinned",
+                tint = Color.White,
+                modifier = Modifier
+                    .padding(5.dp)
+                    .size(if (isGridMode) 12.dp else 14.dp)
+            )
+        }
+    }
+}
+
+fun attachmentIcon(meta: AttachmentMeta): ImageVector = when {
+    meta.mimeType.startsWith("image/") -> Icons.Rounded.Image
+    meta.mimeType.contains("pdf", ignoreCase = true) -> Icons.Rounded.PictureAsPdf
+    else -> Icons.AutoMirrored.Rounded.InsertDriveFile
 }

@@ -4,6 +4,7 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -11,17 +12,21 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.example.linkpad.LinkPadApplication
+import com.example.linkpad.data.model.EntryType
 import com.example.linkpad.ui.detail.LinkDetailScreen
 import com.example.linkpad.ui.main.LinkPadMainScreen
 import com.example.linkpad.ui.main.MainViewModel
 import com.example.linkpad.ui.settings.SettingsScreen
+import com.example.linkpad.ui.trash.TrashScreen
 import com.example.linkpad.ui.vault.HiddenVaultScreen
+import kotlinx.coroutines.launch
 
 private object Routes {
     const val MAIN = "main"
     const val DETAIL = "detail/{noteId}"
     const val VAULT = "vault"
     const val SETTINGS = "settings"
+    const val TRASH = "trash"
 
     fun detail(noteId: Long): String = "detail/$noteId"
 }
@@ -31,14 +36,34 @@ private object Routes {
 fun LinkPadNavHost(
     app: LinkPadApplication,
     pendingDeepLinkNoteId: Long?,
-    onDeepLinkConsumed: () -> Unit
+    pendingCreateNote: Boolean,
+    onDeepLinkConsumed: () -> Unit,
+    onCreateNoteConsumed: () -> Unit
 ) {
     val navController = rememberNavController()
+    val scope = rememberCoroutineScope()
 
     LaunchedEffect(pendingDeepLinkNoteId) {
         if (pendingDeepLinkNoteId != null && pendingDeepLinkNoteId > 0L) {
             navController.navigate(Routes.detail(pendingDeepLinkNoteId))
             onDeepLinkConsumed()
+        }
+    }
+
+    LaunchedEffect(pendingCreateNote) {
+        if (pendingCreateNote) {
+            onCreateNoteConsumed()
+            scope.launch {
+                val id = app.repository.saveNote(
+                    url = null,
+                    title = "New Note",
+                    note = "",
+                    thumbnailUrl = null,
+                    platform = "WEB",
+                    entryType = EntryType.NOTE
+                )
+                navController.navigate(Routes.detail(id))
+            }
         }
     }
 
@@ -49,21 +74,20 @@ fun LinkPadNavHost(
         ) {
             composable(Routes.MAIN) {
                 val mainViewModel: MainViewModel = viewModel(
-                    factory = MainViewModel.factory(app.repository, app.vaultPreferences)
+                    factory = MainViewModel.factory(
+                        repository = app.repository,
+                        preferences = app.vaultPreferences,
+                        soundPlayer = app.saveSoundPlayer,
+                        notificationManager = app.notificationManager
+                    )
                 )
                 LinkPadMainScreen(
                     viewModel = mainViewModel,
                     sharedTransitionScope = this@SharedTransitionLayout,
                     animatedVisibilityScope = this@composable,
-                    onOpenDetail = { noteId ->
-                        navController.navigate(Routes.detail(noteId))
-                    },
-                    onOpenVault = {
-                        navController.navigate(Routes.VAULT)
-                    },
-                    onOpenSettings = {
-                        navController.navigate(Routes.SETTINGS)
-                    }
+                    onOpenDetail = { noteId -> navController.navigate(Routes.detail(noteId)) },
+                    onOpenVault = { navController.navigate(Routes.VAULT) },
+                    onOpenSettings = { navController.navigate(Routes.SETTINGS) }
                 )
             }
 
@@ -75,6 +99,7 @@ fun LinkPadNavHost(
                 LinkDetailScreen(
                     noteId = noteId,
                     repository = app.repository,
+                    notificationManager = app.notificationManager,
                     sharedTransitionScope = this@SharedTransitionLayout,
                     animatedVisibilityScope = this@composable,
                     onBack = { navController.popBackStack() }
@@ -85,11 +110,10 @@ fun LinkPadNavHost(
                 HiddenVaultScreen(
                     repository = app.repository,
                     preferences = app.vaultPreferences,
+                    soundPlayer = app.saveSoundPlayer,
                     sharedTransitionScope = this@SharedTransitionLayout,
                     animatedVisibilityScope = this@composable,
-                    onOpenDetail = { noteId ->
-                        navController.navigate(Routes.detail(noteId))
-                    },
+                    onOpenDetail = { noteId -> navController.navigate(Routes.detail(noteId)) },
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -98,6 +122,16 @@ fun LinkPadNavHost(
                 SettingsScreen(
                     preferences = app.vaultPreferences,
                     backupManager = app.backupManager,
+                    soundPlayer = app.saveSoundPlayer,
+                    notificationManager = app.notificationManager,
+                    onOpenTrash = { navController.navigate(Routes.TRASH) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(Routes.TRASH) {
+                TrashScreen(
+                    repository = app.repository,
                     onBack = { navController.popBackStack() }
                 )
             }

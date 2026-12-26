@@ -5,5 +5,9 @@
     <string name="shortcut_save_vault">Save to Hidden Vault</string>
     <string name="tile_save_label">Save Link</string>
     <string name="reminder_channel_name">Link Reminders</string>
-    <string name="reminder_channel_desc">Notifications for links you scheduled to revisit later</string>
+    <string name="reminder_channel_desc">Notifications for links and notes you scheduled to revisit later</string>
+    <string name="saved_channel_name">Saved Confirmations</string>
+    <string name="saved_channel_desc">Rich notification cards when saving links or notes</string>
+    <string name="quick_capture_channel_name">Quick-Capture Bar</string>
+    <string name="quick_capture_channel_desc">Persistent notification bar for instant link and note capture</string>
 </resources>

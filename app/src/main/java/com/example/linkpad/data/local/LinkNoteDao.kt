@@ -11,11 +11,14 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface LinkNoteDao {
 
-    @Query("SELECT * FROM link_notes WHERE isHidden = 0 ORDER BY isPinned DESC, createdAt DESC")
+    @Query("SELECT * FROM link_notes WHERE isHidden = 0 AND isTrashed = 0 ORDER BY isPinned DESC, createdAt DESC")
     fun observeVisible(): Flow<List<LinkNoteEntity>>
 
-    @Query("SELECT * FROM link_notes WHERE isHidden = 1 ORDER BY isPinned DESC, createdAt DESC")
+    @Query("SELECT * FROM link_notes WHERE isHidden = 1 AND isTrashed = 0 ORDER BY isPinned DESC, createdAt DESC")
     fun observeHidden(): Flow<List<LinkNoteEntity>>
+
+    @Query("SELECT * FROM link_notes WHERE isTrashed = 1 ORDER BY trashedAt DESC, updatedAt DESC")
+    fun observeTrashed(): Flow<List<LinkNoteEntity>>
 
     @Query("SELECT * FROM link_notes WHERE id = :id LIMIT 1")
     fun observeById(id: Long): Flow<LinkNoteEntity?>
@@ -26,10 +29,10 @@ interface LinkNoteDao {
     @Query("SELECT * FROM link_notes WHERE id IN (:ids)")
     suspend fun getByIds(ids: List<Long>): List<LinkNoteEntity>
 
-    @Query("SELECT * FROM link_notes WHERE isHidden = 0 ORDER BY createdAt DESC")
+    @Query("SELECT * FROM link_notes WHERE isHidden = 0 AND isTrashed = 0 ORDER BY createdAt DESC")
     suspend fun getAllVisibleSnapshot(): List<LinkNoteEntity>
 
-    @Query("SELECT * FROM link_notes ORDER BY createdAt DESC")
+    @Query("SELECT * FROM link_notes WHERE isTrashed = 0 ORDER BY createdAt DESC")
     suspend fun getAllSnapshot(): List<LinkNoteEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
@@ -55,6 +58,34 @@ interface LinkNoteDao {
         updatedAt: Long = System.currentTimeMillis()
     )
 
+    @Query("UPDATE link_notes SET note = :note, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateNoteText(
+        id: Long,
+        note: String,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE link_notes SET checklistJson = :checklistJson, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateChecklist(
+        id: Long,
+        checklistJson: String?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE link_notes SET colorTagHex = :colorTagHex, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateColorTag(
+        id: Long,
+        colorTagHex: String?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE link_notes SET attachmentPathsJson = :attachmentPathsJson, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateAttachments(
+        id: Long,
+        attachmentPathsJson: String?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
     @Query("UPDATE link_notes SET collectionId = :collectionId, updatedAt = :updatedAt WHERE id = :id")
     suspend fun updateCollection(
         id: Long,
@@ -70,13 +101,26 @@ interface LinkNoteDao {
     )
 
     @Query(
+        "UPDATE link_notes SET isTrashed = :isTrashed, trashedAt = :trashedAt, " +
+            "isPinned = CASE WHEN :isTrashed = 1 THEN 0 ELSE isPinned END, updatedAt = :updatedAt WHERE id = :id"
+    )
+    suspend fun updateTrashState(
+        id: Long,
+        isTrashed: Boolean,
+        trashedAt: Long?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
         "UPDATE link_notes SET isHidden = :isHidden, localThumbnailPath = :localThumbnailPath, " +
+            "attachmentPathsJson = :attachmentPathsJson, " +
             "isPinned = CASE WHEN :isHidden = 1 THEN 0 ELSE isPinned END, updatedAt = :updatedAt WHERE id = :id"
     )
-    suspend fun updateHiddenAndThumbnail(
+    suspend fun updateHiddenAndMedia(
         id: Long,
         isHidden: Boolean,
         localThumbnailPath: String?,
+        attachmentPathsJson: String?,
         updatedAt: Long = System.currentTimeMillis()
     )
 

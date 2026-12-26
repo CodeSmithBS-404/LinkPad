@@ -16,12 +16,12 @@ class ReminderWorker(
 
         val app = applicationContext as? LinkPadApplication ?: return Result.failure()
         val note = app.database.linkNoteDao().getById(noteId) ?: return Result.success()
+        if (note.isTrashed) return Result.success()
 
-        NotificationHelper.showReminderNotification(
-            context = applicationContext,
-            noteId = note.id,
-            title = if (note.isHidden) "Saved Vault Link" else note.title,
-            url = if (note.isHidden) "Tap to open LinkPad" else note.url
+        val settings = app.vaultPreferences.currentSettings()
+        app.notificationManager.showReminderNotification(
+            entity = note,
+            hideContentOnLockscreen = settings.hideContentOnLockscreen
         )
 
         app.database.linkNoteDao().updateReminder(note.id, null)

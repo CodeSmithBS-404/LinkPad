@@ -10,13 +10,14 @@ import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.linkpad.data.preferences.AppSettings
+import com.example.linkpad.notification.LinkNotificationManager
 import com.example.linkpad.ui.navigation.LinkPadNavHost
 import com.example.linkpad.ui.theme.LinkPadTheme
-import com.example.linkpad.worker.NotificationHelper
 
 class MainActivity : FragmentActivity() {
 
     private var pendingNoteId by mutableStateOf<Long?>(null)
+    private var pendingCreateNote by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -33,7 +34,9 @@ class MainActivity : FragmentActivity() {
                 LinkPadNavHost(
                     app = app,
                     pendingDeepLinkNoteId = pendingNoteId,
-                    onDeepLinkConsumed = { pendingNoteId = null }
+                    pendingCreateNote = pendingCreateNote,
+                    onDeepLinkConsumed = { pendingNoteId = null },
+                    onCreateNoteConsumed = { pendingCreateNote = false }
                 )
             }
         }
@@ -46,10 +49,14 @@ class MainActivity : FragmentActivity() {
     }
 
     private fun readDeepLinkIntent(intent: Intent?) {
-        val noteId = intent?.getLongExtra(NotificationHelper.EXTRA_NOTE_ID, -1L) ?: -1L
+        val noteId = intent?.getLongExtra(LinkNotificationManager.EXTRA_NOTE_ID, -1L) ?: -1L
         if (noteId > 0L) {
             pendingNoteId = noteId
-            intent?.removeExtra(NotificationHelper.EXTRA_NOTE_ID)
+            intent?.removeExtra(LinkNotificationManager.EXTRA_NOTE_ID)
+        }
+        if (intent?.getBooleanExtra(LinkNotificationManager.EXTRA_CREATE_NOTE, false) == true) {
+            pendingCreateNote = true
+            intent.removeExtra(LinkNotificationManager.EXTRA_CREATE_NOTE)
         }
     }
 }
