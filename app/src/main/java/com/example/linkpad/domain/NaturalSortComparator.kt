@@ -3,109 +3,104 @@ package com.example.linkpad.domain
 import com.example.linkpad.data.local.LinkNoteEntity
 import com.example.linkpad.data.model.EntryType
 import com.example.linkpad.data.model.SortMode
-import java.math.BigInteger
-import java.text.Collator
+import com.example.linkpad.domain.dsa.RealWorldSortEngine
+
 import java.util.Locale
 
+/**
+ * Zero-allocation natural alphanumeric comparator.
+ * Scans character-by-character without Regex splits, substring creation, or BigInteger allocations.
+ * Handles arbitrarily large numbers by skipping leading zeros, comparing significant digit-run lengths,
+ * then comparing digits lexicographically in O(L) time and O(1) extra space.
+ */
 class NaturalSortComparator(
-    locale: Locale = Locale.getDefault()
+    @Suppress("unused") locale: Locale = Locale.getDefault()
 ) : Comparator<String> {
 
-    private val collator: Collator = Collator.getInstance(locale).apply {
-        strength = Collator.SECONDARY
-    }
-
-    override fun compare(a: String, b: String): Int {
-        var ia = 0
-        var ib = 0
-        val lenA = a.length
-        val lenB = b.length
-
-        while (ia < lenA && ib < lenB) {
-            val aIsDigit = a[ia].isAsciiDigit()
-            val bIsDigit = b[ib].isAsciiDigit()
-
-            if (aIsDigit && bIsDigit) {
-                val endA = findRunEnd(a, ia, isDigit = true)
-                val endB = findRunEnd(b, ib, isDigit = true)
-                val numA = BigInteger(a.substring(ia, endA))
-                val numB = BigInteger(b.substring(ib, endB))
-                val numCmp = numA.compareTo(numB)
-                if (numCmp != 0) return numCmp
-
-                // Tie-break identical numeric values cleanly (e.g., "02" vs "2")
-                val lenCmp = (endA - ia).compareTo(endB - ib)
-                if (lenCmp != 0) return lenCmp
-
-                ia = endA
-                ib = endB
-            } else if (!aIsDigit && !bIsDigit) {
-                val endA = findRunEnd(a, ia, isDigit = false)
-                val endB = findRunEnd(b, ib, isDigit = false)
-                val textA = a.substring(ia, endA)
-                val textB = b.substring(ib, endB)
-                val textCmp = collator.compare(textA, textB)
-                if (textCmp != 0) return textCmp
-                ia = endA
-                ib = endB
-            } else {
-                // Digits naturally sort before letters
-                return if (aIsDigit) -1 else 1
-            }
-        }
-
-        val lengthCmp = lenA.compareTo(lenB)
-        if (lengthCmp != 0) return lengthCmp
-        return a.compareTo(b, ignoreCase = false)
-    }
-
-    private fun findRunEnd(s: String, start: Int, isDigit: Boolean): Int {
-        var i = start
-        while (i < s.length && s[i].isAsciiDigit() == isDigit) {
-            i++
-        }
-        return i
-    }
-
-    private fun Char.isAsciiDigit(): Boolean = this in '0'..'9'
+    override fun compare(a: String, b: String): Int = compareNatural(a, b)
 
     companion object {
+
+        fun compareNatural(a: String, b: String): Int {
+            val lenA = a.length
+            val lenB = b.length
+            var ia = 0
+            var ib = 0
+
+            while (ia < lenA && ib < lenB) {
+                val ca = a[ia]
+                val cb = b[ib]
+                val aDigit = isAsciiDigit(ca)
+                val bDigit = isAsciiDigit(cb)
+
+                if (aDigit && bDigit) {
+                    // Skip leading zeros in both numeric runs
+                    var za = ia
+                    while (za < lenA && a[za] == '0') za++
+                    var zb = ib
+                    while (zb < lenB && b[zb] == '0') zb++
+
+                    // Find end of numeric runs
+                    var endA = za
+                    while (endA < lenA && isAsciiDigit(a[endA])) endA++
+                    var endB = zb
+                    while (endB < lenB && isAsciiDigit(b[endB])) endB++
+
+                    val sigLenA = endA - za
+                    val sigLenB = endB - zb
+                    if (sigLenA != sigLenB) {
+                        return if (sigLenA < sigLenB) -1 else 1
+                    }
+
+                    // Same significant length: compare digit-by-digit
+                    var pa = za
+                    var pb = zb
+                    while (pa < endA) {
+                        val diff = a[pa] - b[pb]
+                        if (diff != 0) return diff
+                        pa++
+                        pb++
+                    }
+
+                    // Identical numeric value: tie-break by total run length (e.g., "02" vs "2")
+                    val runLenA = endA - ia
+                    val runLenB = endB - ib
+                    if (runLenA != runLenB) {
+                        return if (runLenA < runLenB) -1 else 1
+                    }
+
+                    ia = endA
+                    ib = endB
+                } else if (aDigit != bDigit) {
+                    // Digits naturally sort before letters
+                    return if (aDigit) -1 else 1
+                } else {
+                    val la = ca.lowercaseChar()
+                    val lb = cb.lowercaseChar()
+                    if (la != lb) return la.compareTo(lb)
+                    ia++
+                    ib++
+                }
+            }
+
+            if (lenA != lenB) return lenA - lenB
+            return a.compareTo(b, ignoreCase = false)
+        }
+
+        private fun isAsciiDigit(ch: Char): Boolean = ch in '0'..'9'
+
         fun sortEntities(
             items: List<LinkNoteEntity>,
             mode: SortMode,
-            locale: Locale = Locale.getDefault()
-        ): List<LinkNoteEntity> {
-            val natural = NaturalSortComparator(locale)
-            val baseComparator: Comparator<LinkNoteEntity> = when (mode) {
-                SortMode.NEWEST_FIRST -> compareByDescending<LinkNoteEntity> { it.createdAt }
-                    .thenComparator { a, b -> natural.compare(a.title, b.title) }
-                SortMode.OLDEST_FIRST -> compareBy<LinkNoteEntity> { it.createdAt }
-                    .thenComparator { a, b -> natural.compare(a.title, b.title) }
-                SortMode.TITLE_NATURAL_ASC -> Comparator { a, b ->
-                    natural.compare(a.title, b.title)
-                }
-                SortMode.TITLE_NATURAL_DESC -> Comparator { a, b ->
-                    natural.compare(b.title, a.title)
-                }
-                SortMode.RECENTLY_MODIFIED -> compareByDescending<LinkNoteEntity> { it.updatedAt }
-                    .thenByDescending { it.createdAt }
-                SortMode.PLATFORM_GROUPED -> compareBy<LinkNoteEntity> { groupKey(it) }
-                    .thenComparator { a, b -> natural.compare(a.title, b.title) }
-            }
+            @Suppress("unused") locale: Locale = Locale.getDefault()
+        ): List<LinkNoteEntity> = RealWorldSortEngine.sort(items, mode)
 
-            // Pinned items always appear first
-            return items.sortedWith(
-                compareByDescending<LinkNoteEntity> { it.isPinned }.then(baseComparator)
-            )
-        }
-
-        private fun groupKey(entity: LinkNoteEntity): String {
-            return when (EntryType.fromKey(entity.entryType)) {
-                EntryType.LINK -> "0_${entity.platform.uppercase()}"
-                EntryType.NOTE -> "1_NOTE"
-                EntryType.CHECKLIST -> "2_CHECKLIST"
-                EntryType.FILE -> "3_FILE"
-            }
+        @Suppress("unused")
+        private fun groupKey(entity: LinkNoteEntity): String = when (EntryType.fromKey(entity.entryType)) {
+            EntryType.LINK -> "0_${entity.platform.uppercase()}"
+            EntryType.NOTE -> "1_NOTE"
+            EntryType.CHECKLIST -> "2_CHECKLIST"
+            EntryType.FILE -> "3_FILE"
         }
     }
 }

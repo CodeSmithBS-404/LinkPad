@@ -42,6 +42,12 @@ data class LinkNoteEntity(
     val isTrashed: Boolean = false,
     val trashedAt: Long? = null,
     val reminderAt: Long? = null,
+    val openCount: Int = 0,
+    val lastOpenedAt: Long? = null,
+    val aiNotes: String? = null,
+    val aiSourceMode: String? = null,
+    val aiUpdatedAt: Long? = null,
+    val hasAiContext: Boolean = false,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = createdAt
 )

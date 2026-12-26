@@ -99,7 +99,7 @@ class SearchTrieAndFuzzyEngine {
             if (score > 0) exactScored.add(item to score)
         }
 
-        if (exactScored.size >= 2) {
+        if (exactScored.size >= 3) {
             return exactScored.sortedByDescending { it.second }.map { it.first }
         }
 
@@ -155,6 +155,7 @@ class SearchTrieAndFuzzyEngine {
         if (platform.contains(query)) score += 50
         if (url.contains(query)) score += 40
         if (note.contains(query)) score += 30
+        if (item.aiNotes.orEmpty().lowercase().contains(query)) score += 28
         if (item.checklistJson.orEmpty().lowercase().contains(query)) score += 25
         if (item.attachmentPathsJson.orEmpty().lowercase().contains(query)) score += 20
         return score

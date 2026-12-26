@@ -67,6 +67,7 @@ enum class SortMode(
     val label: String,
     val description: String
 ) {
+    SMART_FRECENCY("SMART_FRECENCY", "Smart Frecency", "Balances frequency, recency & unread items"),
     NEWEST_FIRST("NEWEST_FIRST", "Newest First", "Most recently saved items at the top"),
     OLDEST_FIRST("OLDEST_FIRST", "Oldest First", "Earliest saved items at the top"),
     TITLE_NATURAL_ASC("TITLE_NATURAL_ASC", "Title A → Z (Natural)", "Note 2 before Note 10"),
@@ -122,3 +123,33 @@ val NOTE_COLOR_TAGS = listOf(
     "#F97316", // Orange
     "#64748B"  // Slate
 )
+
+object DraftNotePolicy {
+    const val DRAFT_NOTE_ID = 0L
+
+    fun shouldPersistDraft(
+        title: String,
+        note: String,
+        checklistCount: Int = 0,
+        attachmentCount: Int = 0
+    ): Boolean {
+        return title.isNotBlank() ||
+            note.isNotBlank() ||
+            checklistCount > 0 ||
+            attachmentCount > 0
+    }
+
+    fun isOrphanBlankNote(
+        entryType: String,
+        title: String,
+        note: String,
+        checklistJson: String?,
+        attachmentPathsJson: String?
+    ): Boolean {
+        return entryType == EntryType.NOTE.storageKey &&
+            (title.trim().isEmpty() || title == "New Note") &&
+            note.trim().isEmpty() &&
+            checklistJson.isNullOrBlank() &&
+            attachmentPathsJson.isNullOrBlank()
+    }
+}

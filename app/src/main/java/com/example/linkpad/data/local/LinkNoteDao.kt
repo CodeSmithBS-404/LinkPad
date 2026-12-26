@@ -136,4 +136,35 @@ interface LinkNoteDao {
         platform: String,
         updatedAt: Long = System.currentTimeMillis()
     )
+
+    @Query("UPDATE link_notes SET openCount = openCount + 1, lastOpenedAt = :openedAt WHERE id = :id")
+    suspend fun recordOpened(
+        id: Long,
+        openedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        "UPDATE link_notes SET aiNotes = :aiNotes, aiSourceMode = :aiSourceMode, " +
+            "hasAiContext = :hasAiContext, aiUpdatedAt = :aiUpdatedAt, updatedAt = :updatedAt WHERE id = :id"
+    )
+    suspend fun updateAiNotes(
+        id: Long,
+        aiNotes: String?,
+        aiSourceMode: String?,
+        hasAiContext: Boolean,
+        aiUpdatedAt: Long?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        """
+        DELETE FROM link_notes
+        WHERE entryType = 'NOTE'
+          AND (TRIM(title) = '' OR title = 'New Note')
+          AND TRIM(note) = ''
+          AND (checklistJson IS NULL OR TRIM(checklistJson) = '')
+          AND (attachmentPathsJson IS NULL OR TRIM(attachmentPathsJson) = '')
+        """
+    )
+    suspend fun deleteOrphanBlankNotes(): Int
 }

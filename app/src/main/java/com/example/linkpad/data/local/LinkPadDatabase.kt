@@ -12,7 +12,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 
 @Database(
     entities = [LinkNoteEntity::class, CollectionEntity::class],
-    version = 3,
+    version = 6,
     exportSchema = true
 )
 abstract class LinkPadDatabase : RoomDatabase() {
@@ -117,6 +117,22 @@ abstract class LinkPadDatabase : RoomDatabase() {
             "CREATE INDEX IF NOT EXISTS `index_link_notes_entryType` ON `link_notes` (`entryType`)"
         )
 
+        val MIGRATION_3_4_STATEMENTS = listOf(
+            "ALTER TABLE `link_notes` ADD COLUMN `openCount` INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE `link_notes` ADD COLUMN `lastOpenedAt` INTEGER"
+        )
+
+        val MIGRATION_4_5_STATEMENTS = listOf(
+            "ALTER TABLE `link_notes` ADD COLUMN `aiNotes` TEXT",
+            "ALTER TABLE `link_notes` ADD COLUMN `aiSourceMode` TEXT",
+            "ALTER TABLE `link_notes` ADD COLUMN `aiUpdatedAt` INTEGER"
+        )
+
+        val MIGRATION_5_6_STATEMENTS = listOf(
+            "ALTER TABLE `link_notes` ADD COLUMN `hasAiContext` INTEGER NOT NULL DEFAULT 0",
+            "UPDATE `link_notes` SET `hasAiContext` = 1 WHERE `aiNotes` IS NOT NULL AND TRIM(`aiNotes`) != ''"
+        )
+
         val MIGRATION_1_2 = object : Migration(1, 2) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL(MIGRATION_1_2_STATEMENTS[0])
@@ -128,6 +144,24 @@ abstract class LinkPadDatabase : RoomDatabase() {
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 MIGRATION_2_3_STATEMENTS.forEach { db.execSQL(it) }
+            }
+        }
+
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_3_4_STATEMENTS.forEach { db.execSQL(it) }
+            }
+        }
+
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_4_5_STATEMENTS.forEach { db.execSQL(it) }
+            }
+        }
+
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                MIGRATION_5_6_STATEMENTS.forEach { db.execSQL(it) }
             }
         }
 
@@ -153,7 +187,7 @@ abstract class LinkPadDatabase : RoomDatabase() {
                     LinkPadDatabase::class.java,
                     DB_NAME
                 )
-                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
                     .fallbackToDestructiveMigration(dropAllTables = true)
                     .addCallback(object : Callback() {
                         override fun onCreate(db: SupportSQLiteDatabase) {

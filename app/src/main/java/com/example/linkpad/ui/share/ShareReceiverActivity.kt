@@ -43,6 +43,7 @@ class ShareReceiverActivity : ComponentActivity() {
     private var initializedContent = false
     private var metadataFinished = false
     private var sharedStreamUris: List<Uri> = emptyList()
+    private var metadataFetchJob: kotlinx.coroutines.Job? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -83,6 +84,7 @@ class ShareReceiverActivity : ComponentActivity() {
                             saveAndFinish()
                         },
                         onDismiss = {
+                            metadataFetchJob?.cancel()
                             finish()
                         }
                     )
@@ -91,8 +93,14 @@ class ShareReceiverActivity : ComponentActivity() {
         }
     }
 
+    override fun onDestroy() {
+        metadataFetchJob?.cancel()
+        super.onDestroy()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        metadataFetchJob?.cancel()
         setIntent(intent)
         userEditedTitle = false
         userPickedCollection = false
@@ -255,7 +263,8 @@ class ShareReceiverActivity : ComponentActivity() {
         )
 
         val app = application as LinkPadApplication
-        lifecycleScope.launch {
+        metadataFetchJob?.cancel()
+        metadataFetchJob = lifecycleScope.launch {
             val existingItems = app.repository.observeVisibleNotes().first()
             val collections = app.repository.observeCollections().first()
             val dupIndex = UrlCanonicalizerAndDedup.DuplicateIndex(existingItems)

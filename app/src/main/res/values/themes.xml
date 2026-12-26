@@ -1,9 +1,17 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <style name="Theme.LinkPad" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.LinkPad" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#FF090B11</item>
+    </style>
 
-    <style name="Theme.LinkPad.Transparent" parent="android:Theme.Material.Light.NoActionBar">
+    <style name="Theme.LinkPad.Splash" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#FF0B0E14</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_linkpad_brand</item>
+        <item name="postSplashScreenTheme">@style/Theme.LinkPad</item>
+    </style>
+
+    <style name="Theme.LinkPad.Transparent" parent="android:Theme.Material.NoActionBar">
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowIsFloating">false</item>
         <item name="android:windowFullscreen">false</item>

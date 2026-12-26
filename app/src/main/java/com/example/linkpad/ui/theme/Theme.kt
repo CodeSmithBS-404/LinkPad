@@ -51,45 +51,49 @@ fun LinkPadTheme(
                     base.copy(
                         background = Color(0xFF000000),
                         surface = Color(0xFF0E1117),
-                        surfaceVariant = Color(0xFF141821)
+                        surfaceVariant = Color(0xFF171C27),
+                        surfaceContainerHigh = Color(0xFF1E2433),
+                        outlineVariant = Color(0x2EFFFFFF)
                     )
                 } else base
             }
             useDark && isAmoled -> darkColorScheme(
                 primary = palette.darkPrimary,
-                onPrimary = Color(0xFF090D16),
+                onPrimary = Color(0xFF070A12),
                 primaryContainer = palette.darkContainer,
-                onPrimaryContainer = Color(0xFFF1F5F9),
+                onPrimaryContainer = Color(0xFFF8FAFC),
                 secondary = palette.darkPrimary,
-                onSecondary = Color(0xFF090D16),
-                secondaryContainer = Color(0xFF141821),
-                onSecondaryContainer = Color(0xFFE2E8F0),
+                onSecondary = Color(0xFF070A12),
+                secondaryContainer = Color(0xFF1C2333),
+                onSecondaryContainer = Color(0xFFF1F5F9),
                 background = Color(0xFF000000),
                 onBackground = Color(0xFFF8FAFC),
                 surface = Color(0xFF0E1117),
-                onSurface = Color(0xFFF1F5F9),
-                surfaceVariant = Color(0xFF151923),
-                onSurfaceVariant = Color(0xFF94A3B8),
-                outline = Color(0xFF262D3D),
-                outlineVariant = Color(0x14FFFFFF)
+                onSurface = Color(0xFFF8FAFC),
+                surfaceVariant = Color(0xFF171C27),
+                surfaceContainerHigh = Color(0xFF1F2636),
+                onSurfaceVariant = Color(0xFFB4C0D2),
+                outline = Color(0xFF475569),
+                outlineVariant = Color(0x2EFFFFFF)
             )
             useDark -> darkColorScheme(
                 primary = palette.darkPrimary,
-                onPrimary = LinkPadOnPrimaryDark,
+                onPrimary = Color(0xFF070A12),
                 primaryContainer = palette.darkContainer,
-                onPrimaryContainer = Color(0xFFF1F5F9),
+                onPrimaryContainer = Color(0xFFF8FAFC),
                 secondary = LinkPadSecondaryDark,
-                onSecondary = LinkPadOnSecondaryDark,
-                secondaryContainer = LinkPadSecondaryContainerDark,
-                onSecondaryContainer = LinkPadOnSecondaryContainerDark,
+                onSecondary = Color(0xFF0A0E2A),
+                secondaryContainer = Color(0xFF232B45),
+                onSecondaryContainer = Color(0xFFE2E8F0),
                 background = LinkPadBackgroundDark,
-                onBackground = LinkPadOnBackgroundDark,
+                onBackground = Color(0xFFF8FAFC),
                 surface = LinkPadSurfaceDark,
-                onSurface = LinkPadOnSurfaceDark,
-                surfaceVariant = LinkPadSurfaceVariantDark,
-                onSurfaceVariant = LinkPadOnSurfaceVariantDark,
-                outline = LinkPadOutlineDark,
-                outlineVariant = LinkPadOutlineVariantDark
+                onSurface = Color(0xFFF8FAFC),
+                surfaceVariant = Color(0xFF1B2231),
+                surfaceContainerHigh = Color(0xFF21293B),
+                onSurfaceVariant = Color(0xFFB4C0D2),
+                outline = Color(0xFF4C5A73),
+                outlineVariant = Color(0x2AFFFFFF)
             )
             else -> lightColorScheme(
                 primary = palette.lightPrimary,
@@ -97,17 +101,18 @@ fun LinkPadTheme(
                 primaryContainer = palette.lightContainer,
                 onPrimaryContainer = Color(0xFF0F172A),
                 secondary = LinkPadSecondaryLight,
-                onSecondary = LinkPadOnSecondaryLight,
+                onSecondary = Color.White,
                 secondaryContainer = LinkPadSecondaryContainerLight,
-                onSecondaryContainer = LinkPadOnSecondaryContainerLight,
+                onSecondaryContainer = Color(0xFF1E1B4B),
                 background = LinkPadBackgroundLight,
-                onBackground = LinkPadOnBackgroundLight,
+                onBackground = Color(0xFF0F172A),
                 surface = LinkPadSurfaceLight,
-                onSurface = LinkPadOnSurfaceLight,
-                surfaceVariant = LinkPadSurfaceVariantLight,
-                onSurfaceVariant = LinkPadOnSurfaceVariantLight,
-                outline = LinkPadOutlineLight,
-                outlineVariant = LinkPadOutlineVariantLight
+                onSurface = Color(0xFF0F172A),
+                surfaceVariant = Color(0xFFE7ECF4),
+                surfaceContainerHigh = Color(0xFFE2E8F0),
+                onSurfaceVariant = Color(0xFF334155),
+                outline = Color(0xFF94A3B8),
+                outlineVariant = Color(0xFFCBD5E1)
             )
         }
     }

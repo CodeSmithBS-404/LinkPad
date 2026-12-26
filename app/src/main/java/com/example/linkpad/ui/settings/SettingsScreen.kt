@@ -46,7 +46,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
@@ -115,6 +114,7 @@ fun SettingsScreen(
     var foundRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
     var isRefreshingThumbs by remember { mutableStateOf(false) }
     var refreshStatus by remember { mutableStateOf<String?>(null) }
+    var geminiKeyDraft by remember { mutableStateOf("") }
 
     val quickCapturePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -158,8 +158,12 @@ fun SettingsScreen(
             TopAppBar(
                 colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "Back")
+                    androidx.compose.foundation.layout.Box(modifier = Modifier.padding(start = 8.dp)) {
+                        com.example.linkpad.ui.components.CrispIconButton(
+                            icon = Icons.AutoMirrored.Rounded.ArrowBack,
+                            contentDescription = "Back",
+                            onClick = onBack
+                        )
                     }
                 },
                 title = { Text("Settings", fontWeight = FontWeight.Bold) }
@@ -342,13 +346,37 @@ fun SettingsScreen(
                             fontWeight = FontWeight.SemiBold
                         )
                         Text(
-                            text = "Salted SHA-256 hash stored locally.",
+                            text = "PBKDF2-SHA256 (65k rounds) + AES-256-GCM Keystore encryption.",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                     }
                     OutlinedButton(onClick = { showPinSetupDialog = true }, shape = RoundedCornerShape(12.dp)) {
                         Text(if (settings.hasPinConfigured) "Change" else "Set PIN")
+                    }
+                }
+            }
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                    Text("Vault Auto-Lock", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        text = "Lock decrypted Vault contents after leaving the app.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        com.example.linkpad.data.preferences.VaultAutoLockTimeout.entries.forEach { timeout ->
+                            FilterChip(
+                                selected = settings.vaultAutoLockTimeout == timeout,
+                                onClick = { scope.launch { preferences.setVaultAutoLockTimeout(timeout) } },
+                                label = { Text(timeout.label) },
+                                shape = RoundedCornerShape(50)
+                            )
+                        }
                     }
                 }
             }
@@ -440,11 +468,80 @@ fun SettingsScreen(
                     }
                 }
             }
+            SettingsSectionHeader("AI Video Notes (Optional Gemini Upgrade)")
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+            ) {
+                Column(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (settings.hasGeminiApiKey) {
+                            "Gemini Cloud AI Active (Key encrypted via Android Keystore)"
+                        } else {
+                            "Smart Local Notes enabled out-of-the-box (no API key needed). Add a free Google AI Studio key for richer Gemini study notes."
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    androidx.compose.material3.OutlinedTextField(
+                        value = geminiKeyDraft,
+                        onValueChange = { geminiKeyDraft = it },
+                        label = { Text(if (settings.hasGeminiApiKey) "Replace Gemini API Key" else "Gemini API Key (Optional)") },
+                        placeholder = { Text("AIza...") },
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        Button(
+                            enabled = geminiKeyDraft.isNotBlank(),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                val keyToSave = geminiKeyDraft.trim()
+                                geminiKeyDraft = ""
+                                scope.launch {
+                                    preferences.saveGeminiApiKey(keyToSave)
+                                    snackbarHostState.showSnackbar("Gemini key encrypted & saved")
+                                }
+                            }
+                        ) { Text("Save Key") }
+                        if (settings.hasGeminiApiKey) {
+                            OutlinedButton(
+                                shape = RoundedCornerShape(12.dp),
+                                modifier = Modifier.weight(1f),
+                                onClick = {
+                                    scope.launch {
+                                        preferences.saveGeminiApiKey("")
+                                        snackbarHostState.showSnackbar("Gemini key removed (using Smart Local)")
+                                    }
+                                }
+                            ) { Text("Remove Key") }
+                        }
+                    }
+                    Text("Preferred Model", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        com.example.linkpad.data.preferences.GeminiModelOption.entries.forEach { opt ->
+                            FilterChip(
+                                selected = settings.geminiModel == opt,
+                                onClick = { scope.launch { preferences.setGeminiModel(opt) } },
+                                label = { Text(opt.label) },
+                                shape = RoundedCornerShape(50)
+                            )
+                        }
+                    }
+                }
+            }
+
             SettingsSectionHeader("App Updates")
             SettingsToggleCard(
                 icon = Icons.Rounded.SystemUpdate,
                 title = "Auto-check for updates",
-                subtitle = "Current version: v${BuildConfig.VERSION_NAME} (checks GitHub every 12h)",
+                subtitle = "Current version: v${BuildConfig.VERSION_NAME} (checks GitHub every 24h when battery is healthy)",
                 checked = settings.autoCheckUpdatesEnabled,
                 onCheckedChange = { enabled ->
                     scope.launch {

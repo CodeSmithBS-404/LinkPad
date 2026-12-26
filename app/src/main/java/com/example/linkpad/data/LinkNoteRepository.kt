@@ -12,8 +12,10 @@ import com.example.linkpad.data.model.AttachmentMeta
 import com.example.linkpad.data.model.ChecklistItem
 import com.example.linkpad.data.model.EntryJsonCodec
 import com.example.linkpad.data.model.EntryType
+import com.example.linkpad.data.security.VaultCryptoManager
 import com.example.linkpad.worker.ReminderScheduler
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
 
 class LinkNoteRepository(
     private val dao: LinkNoteDao,
@@ -26,17 +28,40 @@ class LinkNoteRepository(
 
     fun observeVisibleNotes(): Flow<List<LinkNoteEntity>> = dao.observeVisible()
 
-    fun observeHiddenNotes(): Flow<List<LinkNoteEntity>> = dao.observeHidden()
+    /**
+     * Hidden vault rows are decrypted strictly in memory while the Vault is unlocked.
+     */
+    fun observeHiddenNotesDecrypted(): Flow<List<LinkNoteEntity>> =
+        dao.observeHidden().map { list -> list.map(VaultCryptoManager::decryptEntity) }
 
-    fun observeTrashedNotes(): Flow<List<LinkNoteEntity>> = dao.observeTrashed()
+    fun observeHiddenNotes(): Flow<List<LinkNoteEntity>> = observeHiddenNotesDecrypted()
 
-    fun observeNoteById(id: Long): Flow<LinkNoteEntity?> = dao.observeById(id)
+    fun observeTrashedNotes(): Flow<List<LinkNoteEntity>> =
+        dao.observeTrashed().map { list ->
+            list.map { if (it.isHidden) VaultCryptoManager.decryptEntity(it) else it }
+        }
+
+    fun observeNoteById(id: Long): Flow<LinkNoteEntity?> =
+        dao.observeById(id).map { entity ->
+            entity?.let { if (it.isHidden) VaultCryptoManager.decryptEntity(it) else it }
+        }
 
     fun observeCollections(): Flow<List<CollectionEntity>> = collectionDao.observeAll()
 
-    suspend fun getNoteById(id: Long): LinkNoteEntity? = dao.getById(id)
+    suspend fun getNoteById(id: Long): LinkNoteEntity? {
+        val raw = dao.getById(id) ?: return null
+        return if (raw.isHidden) VaultCryptoManager.decryptEntity(raw) else raw
+    }
 
     suspend fun fetchMetadata(url: String): LinkMetadata = metadataFetcher.fetch(url)
+
+    suspend fun recordOpened(id: Long) {
+        if (id > 0L) {
+            dao.recordOpened(id)
+        }
+    }
+
+    suspend fun cleanupOrphanBlankNotes(): Int = dao.deleteOrphanBlankNotes()
 
     suspend fun saveNote(
         url: String?,
@@ -82,14 +107,18 @@ class LinkNoteRepository(
             isTrashed = false,
             trashedAt = null,
             reminderAt = null,
+            openCount = 0,
+            lastOpenedAt = null,
             createdAt = createdAt,
             updatedAt = createdAt
         )
-        return dao.insert(entity)
+        val persisted = if (isHidden) VaultCryptoManager.encryptEntity(entity) else entity
+        return dao.insert(persisted)
     }
 
     suspend fun restoreNote(entity: LinkNoteEntity) {
-        dao.insert(entity)
+        val persisted = if (entity.isHidden) VaultCryptoManager.encryptEntity(entity) else entity
+        dao.insert(persisted)
     }
 
     suspend fun togglePin(entity: LinkNoteEntity) {
@@ -97,85 +126,134 @@ class LinkNoteRepository(
     }
 
     suspend fun updateTitleAndNote(id: Long, title: String, note: String) {
+        val existing = dao.getById(id)
         val cleanTitle = title.trim().ifEmpty { "Untitled" }
-        dao.updateTitleAndNote(id, cleanTitle, note.trim())
+        val cleanNote = note.trim()
+        if (existing?.isHidden == true) {
+            dao.update(
+                existing.copy(
+                    title = VaultCryptoManager.encrypt(cleanTitle),
+                    url = VaultCryptoManager.encryptNullable(VaultCryptoManager.decryptNullable(existing.url)),
+                    note = VaultCryptoManager.encrypt(cleanNote),
+                    updatedAt = System.currentTimeMillis()
+                )
+            )
+        } else {
+            dao.updateTitleAndNote(id, cleanTitle, cleanNote)
+        }
     }
 
     suspend fun appendNoteText(id: Long, extraText: String): LinkNoteEntity? {
         val trimmed = extraText.trim()
-        if (trimmed.isEmpty()) return dao.getById(id)
-        val existing = dao.getById(id) ?: return null
-        val updatedNote = if (existing.note.isBlank()) {
+        if (trimmed.isEmpty()) return getNoteById(id)
+        val existingRaw = dao.getById(id) ?: return null
+        val existingPlain = if (existingRaw.isHidden) VaultCryptoManager.decryptEntity(existingRaw) else existingRaw
+        val updatedNote = if (existingPlain.note.isBlank()) {
             trimmed
         } else {
-            "${existing.note}\n$trimmed"
+            "${existingPlain.note}\n$trimmed"
         }
-        dao.updateNoteText(id, updatedNote)
-        return existing.copy(note = updatedNote, updatedAt = System.currentTimeMillis())
+        val toStore = if (existingRaw.isHidden) VaultCryptoManager.encrypt(updatedNote) else updatedNote
+        dao.updateNoteText(id, toStore)
+        return existingPlain.copy(note = updatedNote, updatedAt = System.currentTimeMillis())
     }
 
     suspend fun updateChecklist(id: Long, items: List<ChecklistItem>) {
-        dao.updateChecklist(id, EntryJsonCodec.encodeChecklist(items))
+        val existing = dao.getById(id)
+        val encoded = EntryJsonCodec.encodeChecklist(items)
+        val stored = if (existing?.isHidden == true) VaultCryptoManager.encryptNullable(encoded) else encoded
+        dao.updateChecklist(id, stored)
     }
 
     suspend fun toggleChecklistItem(entity: LinkNoteEntity, itemId: String) {
-        val items = EntryJsonCodec.decodeChecklist(entity.checklistJson)
+        val plain = if (entity.isHidden) VaultCryptoManager.decryptEntity(entity) else entity
+        val items = EntryJsonCodec.decodeChecklist(plain.checklistJson)
         val updated = items.map { item ->
             if (item.id == itemId) item.copy(isChecked = !item.isChecked) else item
         }
-        dao.updateChecklist(entity.id, EntryJsonCodec.encodeChecklist(updated))
+        val encoded = EntryJsonCodec.encodeChecklist(updated)
+        val stored = if (entity.isHidden) VaultCryptoManager.encryptNullable(encoded) else encoded
+        dao.updateChecklist(entity.id, stored)
+    }
+
+    suspend fun saveAiNotes(
+        id: Long,
+        aiNotes: String?,
+        sourceMode: String?,
+        hasAiContext: Boolean = !aiNotes.isNullOrBlank()
+    ) {
+        val existing = dao.getById(id)
+        val clean = if (hasAiContext) aiNotes?.trim()?.takeIf { it.isNotEmpty() } else null
+        val stored = if (existing?.isHidden == true) VaultCryptoManager.encryptNullable(clean) else clean
+        val now = System.currentTimeMillis()
+        dao.updateAiNotes(
+            id = id,
+            aiNotes = stored,
+            aiSourceMode = if (clean != null) sourceMode else null,
+            hasAiContext = clean != null,
+            aiUpdatedAt = if (clean != null) now else null,
+            updatedAt = now
+        )
     }
 
     suspend fun updateColorTag(id: Long, colorHex: String?) {
         dao.updateColorTag(id, colorHex)
     }
 
-    suspend fun addAttachment(entity: LinkNoteEntity, meta: AttachmentMeta): List<AttachmentMeta> {
-        val current = EntryJsonCodec.decodeAttachments(entity.attachmentPathsJson)
-        val updated = current + meta
-        dao.updateAttachments(entity.id, EntryJsonCodec.encodeAttachments(updated))
-        return updated
-    }
-
-    suspend fun removeAttachment(entity: LinkNoteEntity, meta: AttachmentMeta): List<AttachmentMeta> {
-        val current = EntryJsonCodec.decodeAttachments(entity.attachmentPathsJson)
-        val updated = current.filterNot { it.path == meta.path }
-        dao.updateAttachments(entity.id, EntryJsonCodec.encodeAttachments(updated))
-        fileStore.deleteAttachments(listOf(meta))
-        return updated
-    }
-
     suspend fun updateCollection(id: Long, collectionId: Long?) {
         dao.updateCollection(id, collectionId)
     }
 
-    suspend fun setReminder(id: Long, reminderAt: Long?) {
-        dao.updateReminder(id, reminderAt)
-        if (reminderAt != null && reminderAt > System.currentTimeMillis()) {
-            reminderScheduler.schedule(id, reminderAt)
-        } else {
+    suspend fun updateAttachments(id: Long, attachments: List<AttachmentMeta>) {
+        dao.updateAttachments(id, EntryJsonCodec.encodeAttachments(attachments))
+    }
+
+    suspend fun addAttachment(entity: LinkNoteEntity, meta: AttachmentMeta) {
+        val current = EntryJsonCodec.decodeAttachments(entity.attachmentPathsJson)
+        updateAttachments(entity.id, current + meta)
+    }
+
+    suspend fun removeAttachment(entity: LinkNoteEntity, meta: AttachmentMeta) {
+        val current = EntryJsonCodec.decodeAttachments(entity.attachmentPathsJson)
+        val remaining = current.filterNot { it.path == meta.path }
+        updateAttachments(entity.id, remaining)
+        fileStore.deleteAttachments(listOf(meta))
+    }
+
+    suspend fun setReminder(id: Long, triggerAtMillis: Long?) {
+        dao.updateReminder(id, triggerAtMillis)
+        if (triggerAtMillis == null || triggerAtMillis <= System.currentTimeMillis()) {
             reminderScheduler.cancel(id)
+        } else {
+            reminderScheduler.schedule(id, triggerAtMillis)
         }
     }
 
+    suspend fun setReminder(entity: LinkNoteEntity, triggerAtMillis: Long?) {
+        setReminder(entity.id, triggerAtMillis)
+    }
+
     suspend fun setHidden(entity: LinkNoteEntity, hidden: Boolean): LinkNoteEntity {
-        val movedThumb = thumbnailStore.moveThumbnail(entity.localThumbnailPath, toHidden = hidden)
-        val currentAttachments = EntryJsonCodec.decodeAttachments(entity.attachmentPathsJson)
+        val plain = VaultCryptoManager.decryptEntity(entity)
+        val movedThumb = thumbnailStore.moveThumbnail(plain.localThumbnailPath, toHidden = hidden)
+        val currentAttachments = EntryJsonCodec.decodeAttachments(plain.attachmentPathsJson)
         val movedAttachments = fileStore.moveAttachments(currentAttachments, toHidden = hidden)
         val movedAttachmentsJson = EntryJsonCodec.encodeAttachments(movedAttachments)
 
-        dao.updateHiddenAndMedia(
-            id = entity.id,
-            isHidden = hidden,
-            localThumbnailPath = movedThumb,
-            attachmentPathsJson = movedAttachmentsJson
-        )
-        return entity.copy(
+        val updatedPlain = plain.copy(
             isHidden = hidden,
             localThumbnailPath = movedThumb,
             attachmentPathsJson = movedAttachmentsJson,
-            isPinned = if (hidden) false else entity.isPinned
+            isPinned = if (hidden) false else plain.isPinned,
+            updatedAt = System.currentTimeMillis()
         )
+        val toPersist = if (hidden) {
+            VaultCryptoManager.encryptEntity(updatedPlain)
+        } else {
+            updatedPlain
+        }
+        dao.update(toPersist)
+        return updatedPlain
     }
 
     suspend fun setHiddenBatch(ids: List<Long>, hidden: Boolean): List<LinkNoteEntity> {
@@ -221,39 +299,39 @@ class LinkNoteRepository(
         entity: LinkNoteEntity,
         clearLowRes: Boolean = false
     ): LinkMetadata? {
-        val targetUrl = entity.url ?: return null
+        val plain = if (entity.isHidden) VaultCryptoManager.decryptEntity(entity) else entity
+        val targetUrl = plain.url ?: return null
         val existingIsLowRes = if (clearLowRes) {
-            thumbnailStore.deleteIfLowRes(entity.localThumbnailPath)
+            thumbnailStore.deleteIfLowRes(plain.localThumbnailPath)
         } else {
-            thumbnailStore.isLowResThumbnail(entity.localThumbnailPath)
+            thumbnailStore.isLowResThumbnail(plain.localThumbnailPath)
         }
 
         val metadata = metadataFetcher.fetch(targetUrl)
-        val updatedTitle = if (metadata.fetchedSuccessfully) metadata.title else entity.title
+        val updatedTitle = if (metadata.fetchedSuccessfully) metadata.title else plain.title
         val candidateRemoteThumb = metadata.thumbnailUrl
-            ?: if (clearLowRes && existingIsLowRes) null else entity.thumbnailUrl
+            ?: if (clearLowRes && existingIsLowRes) null else plain.thumbnailUrl
         val downloadedPath = if (!candidateRemoteThumb.isNullOrBlank()) {
-            val newPath = thumbnailStore.downloadAndSave(candidateRemoteThumb, entity.isHidden)
-            if (newPath != null && newPath != entity.localThumbnailPath) {
-                thumbnailStore.deleteThumbnail(entity.localThumbnailPath)
+            val newPath = thumbnailStore.downloadAndSave(candidateRemoteThumb, plain.isHidden)
+            if (newPath != null && newPath != plain.localThumbnailPath) {
+                thumbnailStore.deleteThumbnail(plain.localThumbnailPath)
             }
             when {
                 newPath != null -> newPath
                 clearLowRes && existingIsLowRes -> null
                 existingIsLowRes -> null
-                else -> entity.localThumbnailPath
+                else -> plain.localThumbnailPath
             }
-        } else if (clearLowRes && existingIsLowRes) {
-            null
         } else {
-            if (existingIsLowRes) null else entity.localThumbnailPath
+            if (existingIsLowRes) null else plain.localThumbnailPath
         }
 
         val finalRemoteThumb = if (downloadedPath == null && clearLowRes) null else candidateRemoteThumb
+        val storedTitle = if (plain.isHidden) VaultCryptoManager.encrypt(updatedTitle) else updatedTitle
 
         dao.updateMetadata(
-            id = entity.id,
-            title = updatedTitle,
+            id = plain.id,
+            title = storedTitle,
             thumbnailUrl = finalRemoteThumb,
             localThumbnailPath = downloadedPath,
             platform = metadata.platform.storageKey
@@ -270,7 +348,8 @@ class LinkNoteRepository(
         isHidden: Boolean,
         preserveUserTitle: Boolean
     ): LinkNoteEntity? {
-        val existing = dao.getById(id) ?: return null
+        val existingRaw = dao.getById(id) ?: return null
+        val existing = if (isHidden) VaultCryptoManager.decryptEntity(existingRaw) else existingRaw
         val metadata = metadataFetcher.fetch(url)
         val updatedTitle = if (preserveUserTitle || !metadata.fetchedSuccessfully) existing.title else metadata.title
         val updatedRemoteThumb = metadata.thumbnailUrl ?: existing.thumbnailUrl
@@ -279,18 +358,22 @@ class LinkNoteRepository(
         } else {
             existing.localThumbnailPath
         }
+        val storedTitle = if (isHidden) VaultCryptoManager.encrypt(updatedTitle) else updatedTitle
         dao.updateMetadata(
             id = id,
-            title = updatedTitle,
+            title = storedTitle,
             thumbnailUrl = updatedRemoteThumb,
             localThumbnailPath = downloadedPath,
             platform = metadata.platform.storageKey
         )
-        return dao.getById(id)
+        return getNoteById(id)
     }
 
     suspend fun refreshAllHdThumbnails(onProgress: (done: Int, total: Int) -> Unit): Int {
-        val allLinks = dao.getAllSnapshot().filter { !it.url.isNullOrBlank() && it.entryType == EntryType.LINK.storageKey }
+        val allLinks = dao.getAllSnapshot()
+            .filter { it.entryType == EntryType.LINK.storageKey }
+            .map { if (it.isHidden) VaultCryptoManager.decryptEntity(it) else it }
+            .filter { !it.url.isNullOrBlank() }
         if (allLinks.isEmpty()) {
             onProgress(0, 0)
             return 0

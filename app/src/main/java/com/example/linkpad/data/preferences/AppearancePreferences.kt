@@ -8,6 +8,7 @@ import androidx.compose.ui.unit.dp
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -105,6 +106,18 @@ enum class GridDensity(val storageKey: String, val label: String, val columns: I
     }
 }
 
+enum class WorkspaceMode(val storageKey: String, val label: String, val description: String) {
+    UNIFIED("UNIFIED", "Unified", "Links & notes together in one sorted feed"),
+    NOTES_BELOW_LINKS("NOTES_BELOW_LINKS", "Notes Below", "Saved Links on top, Notes & Checklists below"),
+    SIDE_BY_SIDE("SIDE_BY_SIDE", "Side-by-Side", "Split 2-column view: Links | Notes"),
+    DUAL_TABS("DUAL_TABS", "Dual Tabs", "Swipeable Links | Notes tabs");
+
+    companion object {
+        fun fromKey(key: String?): WorkspaceMode =
+            entries.firstOrNull { it.storageKey.equals(key, ignoreCase = true) } ?: UNIFIED
+    }
+}
+
 @Immutable
 data class AppearanceConfig(
     val themeMode: ThemeMode = ThemeMode.DARK,
@@ -113,12 +126,21 @@ data class AppearanceConfig(
     val thumbnailStyle: ThumbnailStyle = ThumbnailStyle.WIDE_16_9,
     val cornerRoundness: CornerRoundness = CornerRoundness.MEDIUM,
     val textSizeScale: TextSizeScale = TextSizeScale.DEFAULT,
-    val gridDensity: GridDensity = GridDensity.TWO_COLUMNS
+    val gridDensity: GridDensity = GridDensity.TWO_COLUMNS,
+    val workspaceMode: WorkspaceMode = WorkspaceMode.UNIFIED
 )
 
 class AppearancePreferences(private val context: Context) {
 
     val configFlow: Flow<AppearanceConfig> = context.appearanceDataStore.data.map { prefs ->
+        val layoutVersion = prefs[KEY_LAYOUT_SCHEMA_VERSION] ?: 1
+        val storedMode = WorkspaceMode.fromKey(prefs[KEY_WORKSPACE_MODE])
+        // One-time v2 layout migration: move existing installs out of cramped SIDE_BY_SIDE default
+        val resolvedMode = if (layoutVersion < CURRENT_LAYOUT_SCHEMA_VERSION && storedMode == WorkspaceMode.SIDE_BY_SIDE) {
+            WorkspaceMode.UNIFIED
+        } else {
+            storedMode
+        }
         AppearanceConfig(
             themeMode = ThemeMode.fromKey(prefs[KEY_THEME_MODE]),
             accentPalette = AccentPalette.fromKey(prefs[KEY_ACCENT_PALETTE]),
@@ -126,8 +148,21 @@ class AppearancePreferences(private val context: Context) {
             thumbnailStyle = ThumbnailStyle.fromKey(prefs[KEY_THUMBNAIL_STYLE]),
             cornerRoundness = CornerRoundness.fromKey(prefs[KEY_CORNER_ROUNDNESS]),
             textSizeScale = TextSizeScale.fromKey(prefs[KEY_TEXT_SIZE_SCALE]),
-            gridDensity = GridDensity.fromKey(prefs[KEY_GRID_DENSITY])
+            gridDensity = GridDensity.fromKey(prefs[KEY_GRID_DENSITY]),
+            workspaceMode = resolvedMode
         )
+    }
+
+    suspend fun runLayoutSchemaMigrationIfNeeded() {
+        context.appearanceDataStore.edit { prefs ->
+            val currentVersion = prefs[KEY_LAYOUT_SCHEMA_VERSION] ?: 1
+            if (currentVersion < CURRENT_LAYOUT_SCHEMA_VERSION) {
+                if (prefs[KEY_WORKSPACE_MODE] == WorkspaceMode.SIDE_BY_SIDE.storageKey) {
+                    prefs[KEY_WORKSPACE_MODE] = WorkspaceMode.UNIFIED.storageKey
+                }
+                prefs[KEY_LAYOUT_SCHEMA_VERSION] = CURRENT_LAYOUT_SCHEMA_VERSION
+            }
+        }
     }
 
     suspend fun setThemeMode(mode: ThemeMode) {
@@ -158,7 +193,15 @@ class AppearancePreferences(private val context: Context) {
         context.appearanceDataStore.edit { it[KEY_GRID_DENSITY] = density.storageKey }
     }
 
+    suspend fun setWorkspaceMode(mode: WorkspaceMode) {
+        context.appearanceDataStore.edit {
+            it[KEY_WORKSPACE_MODE] = mode.storageKey
+            it[KEY_LAYOUT_SCHEMA_VERSION] = CURRENT_LAYOUT_SCHEMA_VERSION
+        }
+    }
+
     companion object {
+        const val CURRENT_LAYOUT_SCHEMA_VERSION = 2
         private val KEY_THEME_MODE = stringPreferencesKey("theme_mode")
         private val KEY_ACCENT_PALETTE = stringPreferencesKey("accent_palette")
         private val KEY_CARD_STYLE = stringPreferencesKey("card_style")
@@ -166,5 +209,7 @@ class AppearancePreferences(private val context: Context) {
         private val KEY_CORNER_ROUNDNESS = stringPreferencesKey("corner_roundness")
         private val KEY_TEXT_SIZE_SCALE = stringPreferencesKey("text_size_scale")
         private val KEY_GRID_DENSITY = stringPreferencesKey("grid_density")
+        private val KEY_WORKSPACE_MODE = stringPreferencesKey("workspace_mode")
+        private val KEY_LAYOUT_SCHEMA_VERSION = intPreferencesKey("layout_schema_version")
     }
 }

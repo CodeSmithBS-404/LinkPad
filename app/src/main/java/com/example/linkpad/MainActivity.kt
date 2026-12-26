@@ -1,15 +1,21 @@
 package com.example.linkpad
 
 import android.content.Intent
+import android.graphics.Color
 import android.os.Bundle
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.linkpad.data.preferences.AppearanceConfig
+import com.example.linkpad.data.preferences.ThemeMode
 import com.example.linkpad.notification.LinkNotificationManager
 import com.example.linkpad.ui.navigation.LinkPadNavHost
 import com.example.linkpad.ui.theme.LinkPadTheme
@@ -22,8 +28,13 @@ class MainActivity : FragmentActivity() {
     private var pendingOpenUpdateDialog by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // Zero pre-draw blocking: render immediately with OLED dark default and adapt reactively in-place
+        installSplashScreen()
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(Color.TRANSPARENT)
+        )
         readDeepLinkIntent(intent)
 
         val app = application as LinkPadApplication
@@ -32,6 +43,29 @@ class MainActivity : FragmentActivity() {
             val appearanceConfig by app.appearancePreferences.configFlow.collectAsStateWithLifecycle(
                 initialValue = AppearanceConfig()
             )
+            val systemDark = isSystemInDarkTheme()
+            val isDarkTheme = when (appearanceConfig.themeMode) {
+                ThemeMode.SYSTEM -> systemDark
+                ThemeMode.LIGHT -> false
+                ThemeMode.DARK, ThemeMode.AMOLED -> true
+            }
+
+            // Update system bar icon contrast in-place without ever calling recreate() or setDefaultNightMode()
+            LaunchedEffect(isDarkTheme) {
+                enableEdgeToEdge(
+                    statusBarStyle = if (isDarkTheme) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    },
+                    navigationBarStyle = if (isDarkTheme) {
+                        SystemBarStyle.dark(Color.TRANSPARENT)
+                    } else {
+                        SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                    }
+                )
+            }
+
             LinkPadTheme(appearanceConfig = appearanceConfig) {
                 LinkPadNavHost(
                     app = app,
