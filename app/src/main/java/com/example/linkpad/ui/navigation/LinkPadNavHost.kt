@@ -1,0 +1,106 @@
+package com.example.linkpad.ui.navigation
+
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.linkpad.LinkPadApplication
+import com.example.linkpad.ui.detail.LinkDetailScreen
+import com.example.linkpad.ui.main.LinkPadMainScreen
+import com.example.linkpad.ui.main.MainViewModel
+import com.example.linkpad.ui.settings.SettingsScreen
+import com.example.linkpad.ui.vault.HiddenVaultScreen
+
+private object Routes {
+    const val MAIN = "main"
+    const val DETAIL = "detail/{noteId}"
+    const val VAULT = "vault"
+    const val SETTINGS = "settings"
+
+    fun detail(noteId: Long): String = "detail/$noteId"
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+fun LinkPadNavHost(
+    app: LinkPadApplication,
+    pendingDeepLinkNoteId: Long?,
+    onDeepLinkConsumed: () -> Unit
+) {
+    val navController = rememberNavController()
+
+    LaunchedEffect(pendingDeepLinkNoteId) {
+        if (pendingDeepLinkNoteId != null && pendingDeepLinkNoteId > 0L) {
+            navController.navigate(Routes.detail(pendingDeepLinkNoteId))
+            onDeepLinkConsumed()
+        }
+    }
+
+    SharedTransitionLayout {
+        NavHost(
+            navController = navController,
+            startDestination = Routes.MAIN
+        ) {
+            composable(Routes.MAIN) {
+                val mainViewModel: MainViewModel = viewModel(
+                    factory = MainViewModel.factory(app.repository, app.vaultPreferences)
+                )
+                LinkPadMainScreen(
+                    viewModel = mainViewModel,
+                    sharedTransitionScope = this@SharedTransitionLayout,
+                    animatedVisibilityScope = this@composable,
+                    onOpenDetail = { noteId ->
+                        navController.navigate(Routes.detail(noteId))
+                    },
+                    onOpenVault = {
+                        navController.navigate(Routes.VAULT)
+                    },
+                    onOpenSettings = {
+                        navController.navigate(Routes.SETTINGS)
+                    }
+                )
+            }
+
+            composable(
+                route = Routes.DETAIL,
+                arguments = listOf(navArgument("noteId") { type = NavType.LongType })
+            ) { backStackEntry ->
+                val noteId = backStackEntry.arguments?.getLong("noteId") ?: return@composable
+                LinkDetailScreen(
+                    noteId = noteId,
+                    repository = app.repository,
+                    sharedTransitionScope = this@SharedTransitionLayout,
+                    animatedVisibilityScope = this@composable,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(Routes.VAULT) {
+                HiddenVaultScreen(
+                    repository = app.repository,
+                    preferences = app.vaultPreferences,
+                    sharedTransitionScope = this@SharedTransitionLayout,
+                    animatedVisibilityScope = this@composable,
+                    onOpenDetail = { noteId ->
+                        navController.navigate(Routes.detail(noteId))
+                    },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(Routes.SETTINGS) {
+                SettingsScreen(
+                    preferences = app.vaultPreferences,
+                    backupManager = app.backupManager,
+                    onBack = { navController.popBackStack() }
+                )
+            }
+        }
+    }
+}

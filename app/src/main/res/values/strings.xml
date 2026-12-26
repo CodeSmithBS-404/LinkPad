@@ -1,4 +1,9 @@
 <resources>
     <string name="app_name">LinkPad</string>
     <string name="share_label">Save to LinkPad</string>
+    <string name="shortcut_save_main">Save to LinkPad</string>
+    <string name="shortcut_save_vault">Save to Hidden Vault</string>
+    <string name="tile_save_label">Save Link</string>
+    <string name="reminder_channel_name">Link Reminders</string>
+    <string name="reminder_channel_desc">Notifications for links you scheduled to revisit later</string>
 </resources>

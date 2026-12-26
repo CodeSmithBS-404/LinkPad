@@ -37,12 +37,19 @@ enum class Platform(
         accentColor = Color(0xFF9146FF),
         gradientEndColor = Color(0xFF5B21B6)
     ),
+    TIKTOK(
+        storageKey = "TIKTOK",
+        displayName = "TikTok",
+        fallbackTitle = "TikTok Video",
+        accentColor = Color(0xFF00F2EA),
+        gradientEndColor = Color(0xFFFF0050)
+    ),
     X(
         storageKey = "X",
         displayName = "X",
         fallbackTitle = "X Post",
-        accentColor = Color(0xFF1F2937),
-        gradientEndColor = Color(0xFF4B5563)
+        accentColor = Color(0xFF64748B),
+        gradientEndColor = Color(0xFF334155)
     ),
     REDDIT(
         storageKey = "REDDIT",
@@ -71,6 +78,7 @@ enum class PlatformFilter(val label: String) {
     YOUTUBE("YouTube"),
     DISCORD("Discord"),
     TWITCH("Twitch"),
+    TIKTOK("TikTok"),
     OTHER("Other");
 
     fun matches(platformKey: String): Boolean {
@@ -81,6 +89,7 @@ enum class PlatformFilter(val label: String) {
             YOUTUBE -> platform == Platform.YOUTUBE
             DISCORD -> platform == Platform.DISCORD
             TWITCH -> platform == Platform.TWITCH
+            TIKTOK -> platform == Platform.TIKTOK
             OTHER -> platform == Platform.X || platform == Platform.REDDIT || platform == Platform.WEB
         }
     }

@@ -11,11 +11,26 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface LinkNoteDao {
 
-    @Query("SELECT * FROM link_notes ORDER BY isPinned DESC, createdAt DESC")
-    fun observeAll(): Flow<List<LinkNoteEntity>>
+    @Query("SELECT * FROM link_notes WHERE isHidden = 0 ORDER BY isPinned DESC, createdAt DESC")
+    fun observeVisible(): Flow<List<LinkNoteEntity>>
+
+    @Query("SELECT * FROM link_notes WHERE isHidden = 1 ORDER BY isPinned DESC, createdAt DESC")
+    fun observeHidden(): Flow<List<LinkNoteEntity>>
+
+    @Query("SELECT * FROM link_notes WHERE id = :id LIMIT 1")
+    fun observeById(id: Long): Flow<LinkNoteEntity?>
 
     @Query("SELECT * FROM link_notes WHERE id = :id LIMIT 1")
     suspend fun getById(id: Long): LinkNoteEntity?
+
+    @Query("SELECT * FROM link_notes WHERE id IN (:ids)")
+    suspend fun getByIds(ids: List<Long>): List<LinkNoteEntity>
+
+    @Query("SELECT * FROM link_notes WHERE isHidden = 0 ORDER BY createdAt DESC")
+    suspend fun getAllVisibleSnapshot(): List<LinkNoteEntity>
+
+    @Query("SELECT * FROM link_notes ORDER BY createdAt DESC")
+    suspend fun getAllSnapshot(): List<LinkNoteEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insert(entity: LinkNoteEntity): Long
@@ -26,12 +41,55 @@ interface LinkNoteDao {
     @Delete
     suspend fun delete(entity: LinkNoteEntity)
 
-    @Query("UPDATE link_notes SET isPinned = :isPinned WHERE id = :id")
-    suspend fun updatePinned(id: Long, isPinned: Boolean)
+    @Query("DELETE FROM link_notes WHERE id IN (:ids)")
+    suspend fun deleteByIds(ids: List<Long>)
 
-    @Query("UPDATE link_notes SET title = :title, note = :note WHERE id = :id")
-    suspend fun updateTitleAndNote(id: Long, title: String, note: String)
+    @Query("UPDATE link_notes SET isPinned = :isPinned, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updatePinned(id: Long, isPinned: Boolean, updatedAt: Long = System.currentTimeMillis())
 
-    @Query("UPDATE link_notes SET title = :title, thumbnailUrl = :thumbnailUrl, platform = :platform WHERE id = :id")
-    suspend fun updateMetadata(id: Long, title: String, thumbnailUrl: String?, platform: String)
+    @Query("UPDATE link_notes SET title = :title, note = :note, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateTitleAndNote(
+        id: Long,
+        title: String,
+        note: String,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE link_notes SET collectionId = :collectionId, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateCollection(
+        id: Long,
+        collectionId: Long?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query("UPDATE link_notes SET reminderAt = :reminderAt, updatedAt = :updatedAt WHERE id = :id")
+    suspend fun updateReminder(
+        id: Long,
+        reminderAt: Long?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        "UPDATE link_notes SET isHidden = :isHidden, localThumbnailPath = :localThumbnailPath, " +
+            "isPinned = CASE WHEN :isHidden = 1 THEN 0 ELSE isPinned END, updatedAt = :updatedAt WHERE id = :id"
+    )
+    suspend fun updateHiddenAndThumbnail(
+        id: Long,
+        isHidden: Boolean,
+        localThumbnailPath: String?,
+        updatedAt: Long = System.currentTimeMillis()
+    )
+
+    @Query(
+        "UPDATE link_notes SET title = :title, thumbnailUrl = :thumbnailUrl, " +
+            "localThumbnailPath = :localThumbnailPath, platform = :platform, updatedAt = :updatedAt WHERE id = :id"
+    )
+    suspend fun updateMetadata(
+        id: Long,
+        title: String,
+        thumbnailUrl: String?,
+        localThumbnailPath: String?,
+        platform: String,
+        updatedAt: Long = System.currentTimeMillis()
+    )
 }

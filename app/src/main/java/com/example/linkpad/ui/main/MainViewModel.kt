@@ -4,8 +4,10 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.example.linkpad.data.LinkNoteRepository
+import com.example.linkpad.data.local.CollectionEntity
 import com.example.linkpad.data.local.LinkNoteEntity
 import com.example.linkpad.data.metadata.PlatformFilter
+import com.example.linkpad.data.preferences.VaultPreferences
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -19,28 +21,37 @@ import kotlinx.coroutines.launch
 
 data class MainUiState(
     val notes: List<LinkNoteEntity> = emptyList(),
+    val collections: List<CollectionEntity> = emptyList(),
     val totalCount: Int = 0,
     val searchQuery: String = "",
     val selectedFilter: PlatformFilter = PlatformFilter.ALL,
+    val selectedCollectionId: Long? = null,
     val isGridMode: Boolean = false,
+    val stealthModeEnabled: Boolean = false,
     val retryingIds: Set<Long> = emptySet(),
+    val selectedIds: Set<Long> = emptySet(),
     val isAddingLink: Boolean = false
-)
+) {
+    val inSelectionMode: Boolean get() = selectedIds.isNotEmpty()
+}
 
 sealed interface MainUiEvent {
     data class ShowMessage(val message: String) : MainUiEvent
     data class NoteDeleted(val entity: LinkNoteEntity) : MainUiEvent
+    data class NoteMovedToVault(val entity: LinkNoteEntity) : MainUiEvent
     data object CloseAddDialog : MainUiEvent
 }
 
 class MainViewModel(
-    private val repository: LinkNoteRepository
+    private val repository: LinkNoteRepository,
+    private val preferences: VaultPreferences
 ) : ViewModel() {
 
     private val searchQuery = MutableStateFlow("")
     private val selectedFilter = MutableStateFlow(PlatformFilter.ALL)
-    private val isGridMode = MutableStateFlow(false)
+    private val selectedCollectionId = MutableStateFlow<Long?>(null)
     private val retryingIds = MutableStateFlow<Set<Long>>(emptySet())
+    private val selectedIds = MutableStateFlow<Set<Long>>(emptySet())
     private val isAddingLink = MutableStateFlow(false)
 
     private val _events = MutableSharedFlow<MainUiEvent>(extraBufferCapacity = 8)
@@ -49,34 +60,48 @@ class MainViewModel(
     private val filterControls = combine(
         searchQuery,
         selectedFilter,
-        isGridMode,
+        selectedCollectionId,
         retryingIds,
-        isAddingLink
-    ) { query, filter, grid, retrying, adding ->
-        FilterControls(query, filter, grid, retrying, adding)
+        selectedIds
+    ) { query, filter, collectionId, retrying, selected ->
+        FilterControls(query, filter, collectionId, retrying, selected)
+    }
+
+    private val dataFlow = combine(
+        repository.observeVisibleNotes(),
+        repository.observeCollections(),
+        preferences.settingsFlow
+    ) { notes, collections, settings ->
+        Triple(notes, collections, settings)
     }
 
     val uiState: StateFlow<MainUiState> = combine(
-        repository.observeAllNotes(),
-        filterControls
-    ) { allNotes, controls ->
+        dataFlow,
+        filterControls,
+        isAddingLink
+    ) { (allNotes, collections, settings), controls, adding ->
         val trimmedQuery = controls.query.trim()
         val filtered = allNotes.filter { note ->
             val matchesPlatform = controls.filter.matches(note.platform)
+            val matchesCollection = controls.collectionId == null || note.collectionId == controls.collectionId
             val matchesQuery = trimmedQuery.isEmpty() ||
                 note.title.contains(trimmedQuery, ignoreCase = true) ||
                 note.note.contains(trimmedQuery, ignoreCase = true) ||
                 note.url.contains(trimmedQuery, ignoreCase = true)
-            matchesPlatform && matchesQuery
+            matchesPlatform && matchesCollection && matchesQuery
         }
         MainUiState(
             notes = filtered,
+            collections = collections,
             totalCount = allNotes.size,
             searchQuery = controls.query,
             selectedFilter = controls.filter,
-            isGridMode = controls.isGridMode,
+            selectedCollectionId = controls.collectionId,
+            isGridMode = settings.isGridMode,
+            stealthModeEnabled = settings.stealthModeEnabled,
             retryingIds = controls.retryingIds,
-            isAddingLink = controls.isAddingLink
+            selectedIds = controls.selectedIds,
+            isAddingLink = adding
         )
     }.stateIn(
         scope = viewModelScope,
@@ -92,8 +117,25 @@ class MainViewModel(
         selectedFilter.value = filter
     }
 
+    fun onCollectionSelect(collectionId: Long?) {
+        selectedCollectionId.update { if (it == collectionId) null else collectionId }
+    }
+
     fun toggleViewMode() {
-        isGridMode.update { !it }
+        val next = !uiState.value.isGridMode
+        viewModelScope.launch {
+            preferences.setGridMode(next)
+        }
+    }
+
+    fun toggleSelection(id: Long) {
+        selectedIds.update { current ->
+            if (id in current) current - id else current + id
+        }
+    }
+
+    fun clearSelection() {
+        selectedIds.value = emptySet()
     }
 
     fun togglePin(entity: LinkNoteEntity) {
@@ -102,16 +144,42 @@ class MainViewModel(
         }
     }
 
-    fun editNote(id: Long, title: String, note: String) {
+    fun moveToVault(entity: LinkNoteEntity) {
         viewModelScope.launch {
-            repository.updateTitleAndNote(id, title, note)
-            _events.emit(MainUiEvent.ShowMessage("Note updated"))
+            val moved = repository.setHidden(entity, hidden = true)
+            _events.emit(MainUiEvent.NoteMovedToVault(moved))
+        }
+    }
+
+    fun undoMoveToVault(entity: LinkNoteEntity) {
+        viewModelScope.launch {
+            repository.setHidden(entity, hidden = false)
+        }
+    }
+
+    fun moveSelectedToVault() {
+        val ids = selectedIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            repository.setHiddenBatch(ids, hidden = true)
+            selectedIds.value = emptySet()
+            _events.emit(MainUiEvent.ShowMessage("Moved ${ids.size} to Hidden Vault"))
+        }
+    }
+
+    fun deleteSelected() {
+        val ids = selectedIds.value.toList()
+        if (ids.isEmpty()) return
+        viewModelScope.launch {
+            repository.deleteNotesBatch(ids)
+            selectedIds.value = emptySet()
+            _events.emit(MainUiEvent.ShowMessage("Deleted ${ids.size} links"))
         }
     }
 
     fun deleteNote(entity: LinkNoteEntity) {
         viewModelScope.launch {
-            repository.deleteNote(entity)
+            repository.deleteNote(entity, deleteFile = false)
             _events.emit(MainUiEvent.NoteDeleted(entity))
         }
     }
@@ -140,7 +208,7 @@ class MainViewModel(
         }
     }
 
-    fun addManualLink(normalizedUrl: String, note: String) {
+    fun addManualLink(normalizedUrl: String, note: String, collectionId: Long?, isHidden: Boolean) {
         if (isAddingLink.value) return
         viewModelScope.launch {
             isAddingLink.value = true
@@ -151,10 +219,16 @@ class MainViewModel(
                     title = metadata.title,
                     note = note,
                     thumbnailUrl = metadata.thumbnailUrl,
-                    platform = metadata.platform.storageKey
+                    platform = metadata.platform.storageKey,
+                    collectionId = collectionId,
+                    isHidden = isHidden
                 )
                 _events.emit(MainUiEvent.CloseAddDialog)
-                _events.emit(MainUiEvent.ShowMessage("Saved to LinkPad"))
+                _events.emit(
+                    MainUiEvent.ShowMessage(
+                        if (isHidden) "Saved to Hidden Vault" else "Saved to LinkPad"
+                    )
+                )
             } finally {
                 isAddingLink.value = false
             }
@@ -164,17 +238,20 @@ class MainViewModel(
     private data class FilterControls(
         val query: String,
         val filter: PlatformFilter,
-        val isGridMode: Boolean,
+        val collectionId: Long?,
         val retryingIds: Set<Long>,
-        val isAddingLink: Boolean
+        val selectedIds: Set<Long>
     )
 
     companion object {
-        fun factory(repository: LinkNoteRepository): ViewModelProvider.Factory =
+        fun factory(
+            repository: LinkNoteRepository,
+            preferences: VaultPreferences
+        ): ViewModelProvider.Factory =
             object : ViewModelProvider.Factory {
                 @Suppress("UNCHECKED_CAST")
                 override fun <T : ViewModel> create(modelClass: Class<T>): T {
-                    return MainViewModel(repository) as T
+                    return MainViewModel(repository, preferences) as T
                 }
             }
     }

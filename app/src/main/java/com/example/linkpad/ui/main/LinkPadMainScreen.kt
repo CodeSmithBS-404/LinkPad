@@ -5,7 +5,16 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -22,10 +31,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.grid.GridCells
-import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
-import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -33,9 +42,12 @@ import androidx.compose.material.icons.automirrored.rounded.ViewList
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Bookmarks
 import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.GridView
+import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SearchOff
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -64,43 +76,52 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.getSystemService
 import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.linkpad.data.local.LinkNoteEntity
 import com.example.linkpad.data.metadata.Platform
 import com.example.linkpad.data.metadata.PlatformFilter
 import com.example.linkpad.ui.components.AddLinkDialog
-import com.example.linkpad.ui.components.EditNoteDialog
-import com.example.linkpad.ui.components.LinkNoteCard
 import com.example.linkpad.ui.components.PlatformBadge
+import com.example.linkpad.ui.components.SwipeableLinkNoteCard
+import com.example.linkpad.ui.components.collectionIcon
+import com.example.linkpad.ui.components.parseHexColor
+import com.example.linkpad.ui.theme.VaultAccent
 import kotlinx.coroutines.launch
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
 @Composable
 fun LinkPadMainScreen(
-    viewModel: MainViewModel
+    viewModel: MainViewModel,
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    onOpenDetail: (Long) -> Unit,
+    onOpenVault: () -> Unit,
+    onOpenSettings: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val haptics = LocalHapticFeedback.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    var editingItem by remember { mutableStateOf<LinkNoteEntity?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
+
+    val collectionsById = remember(state.collections) {
+        state.collections.associateBy { it.id }
+    }
 
     LaunchedEffect(viewModel) {
         viewModel.events.collect { event ->
             when (event) {
                 is MainUiEvent.ShowMessage -> {
-                    snackbarHostState.showSnackbar(
-                        message = event.message,
-                        duration = SnackbarDuration.Short
-                    )
+                    snackbarHostState.showSnackbar(event.message, duration = SnackbarDuration.Short)
                 }
                 is MainUiEvent.NoteDeleted -> {
                     val result = snackbarHostState.showSnackbar(
@@ -110,6 +131,16 @@ fun LinkPadMainScreen(
                     )
                     if (result == SnackbarResult.ActionPerformed) {
                         viewModel.undoDelete(event.entity)
+                    }
+                }
+                is MainUiEvent.NoteMovedToVault -> {
+                    val result = snackbarHostState.showSnackbar(
+                        message = "Moved to Hidden Vault",
+                        actionLabel = "Undo",
+                        duration = SnackbarDuration.Short
+                    )
+                    if (result == SnackbarResult.ActionPerformed) {
+                        viewModel.undoMoveToVault(event.entity)
                     }
                 }
                 MainUiEvent.CloseAddDialog -> {
@@ -124,76 +155,126 @@ fun LinkPadMainScreen(
         snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
         contentWindowInsets = WindowInsets.navigationBars,
         topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MaterialTheme.colorScheme.background
-                ),
-                title = {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier
-                                .size(36.dp)
-                                .background(
-                                    color = MaterialTheme.colorScheme.primary,
-                                    shape = RoundedCornerShape(10.dp)
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Bookmarks,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
+            if (state.inSelectionMode) {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.primaryContainer
+                    ),
+                    navigationIcon = {
+                        IconButton(onClick = viewModel::clearSelection) {
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear selection")
                         }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = "LinkPad",
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Text(
-                                text = if (state.totalCount == 1) {
-                                    "1 saved link"
-                                } else {
-                                    "${state.totalCount} saved links"
-                                },
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                },
-                actions = {
-                    IconButton(onClick = viewModel::toggleViewMode) {
-                        Icon(
-                            imageVector = if (state.isGridMode) {
-                                Icons.AutoMirrored.Rounded.ViewList
-                            } else {
-                                Icons.Rounded.GridView
-                            },
-                            contentDescription = if (state.isGridMode) {
-                                "Switch to list view"
-                            } else {
-                                "Switch to grid view"
-                            }
+                    },
+                    title = {
+                        Text(
+                            text = "${state.selectedIds.size} selected",
+                            fontWeight = FontWeight.Bold
                         )
+                    },
+                    actions = {
+                        IconButton(onClick = viewModel::moveSelectedToVault) {
+                            Icon(
+                                imageVector = Icons.Rounded.Lock,
+                                contentDescription = "Move selected to Hidden Vault",
+                                tint = VaultAccent
+                            )
+                        }
+                        IconButton(onClick = viewModel::deleteSelected) {
+                            Icon(
+                                imageVector = Icons.Rounded.DeleteOutline,
+                                contentDescription = "Delete selected",
+                                tint = MaterialTheme.colorScheme.error
+                            )
+                        }
                     }
-                }
-            )
+                )
+            } else {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = MaterialTheme.colorScheme.background
+                    ),
+                    title = {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.combinedClickable(
+                                onClick = {},
+                                onLongClick = {
+                                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    onOpenVault()
+                                }
+                            )
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .background(
+                                        color = MaterialTheme.colorScheme.primary,
+                                        shape = RoundedCornerShape(10.dp)
+                                    ),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Bookmarks,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = "LinkPad",
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = if (state.totalCount == 1) "1 saved link" else "${state.totalCount} saved links",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    },
+                    actions = {
+                        if (!state.stealthModeEnabled) {
+                            IconButton(onClick = onOpenVault) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Lock,
+                                    contentDescription = "Open Hidden Vault",
+                                    tint = VaultAccent
+                                )
+                            }
+                        }
+                        IconButton(onClick = viewModel::toggleViewMode) {
+                            Icon(
+                                imageVector = if (state.isGridMode) {
+                                    Icons.AutoMirrored.Rounded.ViewList
+                                } else {
+                                    Icons.Rounded.GridView
+                                },
+                                contentDescription = if (state.isGridMode) "List view" else "Staggered grid view"
+                            )
+                        }
+                        IconButton(onClick = onOpenSettings) {
+                            Icon(
+                                imageVector = Icons.Rounded.Settings,
+                                contentDescription = "Settings"
+                            )
+                        }
+                    }
+                )
+            }
         },
         floatingActionButton = {
-            FloatingActionButton(
-                onClick = { showAddDialog = true },
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                shape = RoundedCornerShape(16.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Rounded.Add,
-                    contentDescription = "Add link"
-                )
+            if (!state.inSelectionMode) {
+                FloatingActionButton(
+                    onClick = { showAddDialog = true },
+                    containerColor = MaterialTheme.colorScheme.primary,
+                    contentColor = MaterialTheme.colorScheme.onPrimary,
+                    shape = RoundedCornerShape(16.dp)
+                ) {
+                    Icon(imageVector = Icons.Rounded.Add, contentDescription = "Add link")
+                }
             }
         }
     ) { innerPadding ->
@@ -202,7 +283,6 @@ fun LinkPadMainScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            // Search bar
             OutlinedTextField(
                 value = state.searchQuery,
                 onValueChange = viewModel::onSearchQueryChange,
@@ -217,10 +297,7 @@ fun LinkPadMainScreen(
                 trailingIcon = {
                     if (state.searchQuery.isNotEmpty()) {
                         IconButton(onClick = { viewModel.onSearchQueryChange("") }) {
-                            Icon(
-                                imageVector = Icons.Rounded.Close,
-                                contentDescription = "Clear search"
-                            )
+                            Icon(Icons.Rounded.Close, contentDescription = "Clear search")
                         }
                     }
                 },
@@ -237,9 +314,9 @@ fun LinkPadMainScreen(
                     .padding(horizontal = 16.dp)
             )
 
-            Spacer(modifier = Modifier.height(10.dp))
+            Spacer(modifier = Modifier.height(8.dp))
 
-            // Horizontal scrollable platform filter chips
+            // Platform filter chips
             LazyRow(
                 contentPadding = PaddingValues(horizontal = 16.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -265,15 +342,47 @@ fun LinkPadMainScreen(
                 }
             }
 
-            Spacer(modifier = Modifier.height(8.dp))
+            // Collection filter chips
+            if (state.collections.isNotEmpty()) {
+                LazyRow(
+                    contentPadding = PaddingValues(horizontal = 16.dp),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    items(state.collections, key = { it.id }) { col ->
+                        val selected = state.selectedCollectionId == col.id
+                        val accent = parseHexColor(col.colorHex)
+                        FilterChip(
+                            selected = selected,
+                            onClick = { viewModel.onCollectionSelect(col.id) },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = collectionIcon(col.iconName),
+                                    contentDescription = null,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                            },
+                            label = { Text(col.name, style = MaterialTheme.typography.labelMedium) },
+                            shape = RoundedCornerShape(50),
+                            colors = FilterChipDefaults.filterChipColors(
+                                selectedContainerColor = accent.copy(alpha = 0.2f),
+                                selectedLabelColor = accent,
+                                selectedLeadingIconColor = accent
+                            )
+                        )
+                    }
+                }
+            }
 
-            // Feed or empty state
+            Spacer(modifier = Modifier.height(6.dp))
+
             AnimatedContent(
                 targetState = Triple(
                     state.totalCount == 0,
                     state.notes.isEmpty(),
                     state.isGridMode
                 ),
+                transitionSpec = { fadeIn() togetherWith fadeOut() },
                 label = "feedState",
                 modifier = Modifier.weight(1f)
             ) { (noLinksAtAll, noMatches, isGrid) ->
@@ -281,8 +390,8 @@ fun LinkPadMainScreen(
                     noLinksAtAll -> EmptyNotepadState(modifier = Modifier.fillMaxSize())
                     noMatches -> NoMatchesState(modifier = Modifier.fillMaxSize())
                     isGrid -> {
-                        LazyVerticalGrid(
-                            columns = GridCells.Fixed(2),
+                        LazyVerticalStaggeredGrid(
+                            columns = StaggeredGridCells.Fixed(2),
                             contentPadding = PaddingValues(
                                 start = 14.dp,
                                 end = 14.dp,
@@ -290,28 +399,50 @@ fun LinkPadMainScreen(
                                 bottom = 92.dp
                             ),
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalItemSpacing = 10.dp,
                             modifier = Modifier.fillMaxSize()
                         ) {
                             items(
                                 items = state.notes,
                                 key = { it.id }
                             ) { item ->
-                                LinkNoteCard(
+                                SwipeableLinkNoteCard(
                                     item = item,
+                                    collection = item.collectionId?.let { collectionsById[it] },
                                     isRetrying = item.id in state.retryingIds,
                                     isGridMode = true,
-                                    onOpen = { openUrl(context, item.url) { msg ->
-                                        scope.launch { snackbarHostState.showSnackbar(msg) }
-                                    } },
+                                    isSelected = item.id in state.selectedIds,
+                                    inSelectionMode = state.inSelectionMode,
+                                    isVaultMode = false,
+                                    sharedTransitionScope = sharedTransitionScope,
+                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    onClick = {
+                                        if (state.inSelectionMode) viewModel.toggleSelection(item.id)
+                                        else onOpenDetail(item.id)
+                                    },
+                                    onLongClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        viewModel.toggleSelection(item.id)
+                                    },
+                                    onOpen = {
+                                        openExternalUrl(context, item.url) { msg ->
+                                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                                        }
+                                    },
                                     onCopyUrl = {
-                                        copyUrl(context, item.url)
+                                        copyUrlToClipboard(context, item.url)
                                         scope.launch { snackbarHostState.showSnackbar("URL copied") }
                                     },
                                     onTogglePin = { viewModel.togglePin(item) },
-                                    onEdit = { editingItem = item },
+                                    onMoveVault = { viewModel.moveToVault(item) },
                                     onRetryFetch = { viewModel.retryMetadataFetch(item) },
-                                    onDelete = { viewModel.deleteNote(item) }
+                                    onDelete = { viewModel.deleteNote(item) },
+                                    modifier = Modifier.animateItem(
+                                        placementSpec = spring(
+                                            dampingRatio = Spring.DampingRatioLowBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
                                 )
                             }
                         }
@@ -331,21 +462,43 @@ fun LinkPadMainScreen(
                                 items = state.notes,
                                 key = { it.id }
                             ) { item ->
-                                LinkNoteCard(
+                                SwipeableLinkNoteCard(
                                     item = item,
+                                    collection = item.collectionId?.let { collectionsById[it] },
                                     isRetrying = item.id in state.retryingIds,
                                     isGridMode = false,
-                                    onOpen = { openUrl(context, item.url) { msg ->
-                                        scope.launch { snackbarHostState.showSnackbar(msg) }
-                                    } },
+                                    isSelected = item.id in state.selectedIds,
+                                    inSelectionMode = state.inSelectionMode,
+                                    isVaultMode = false,
+                                    sharedTransitionScope = sharedTransitionScope,
+                                    animatedVisibilityScope = animatedVisibilityScope,
+                                    onClick = {
+                                        if (state.inSelectionMode) viewModel.toggleSelection(item.id)
+                                        else onOpenDetail(item.id)
+                                    },
+                                    onLongClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        viewModel.toggleSelection(item.id)
+                                    },
+                                    onOpen = {
+                                        openExternalUrl(context, item.url) { msg ->
+                                            scope.launch { snackbarHostState.showSnackbar(msg) }
+                                        }
+                                    },
                                     onCopyUrl = {
-                                        copyUrl(context, item.url)
+                                        copyUrlToClipboard(context, item.url)
                                         scope.launch { snackbarHostState.showSnackbar("URL copied") }
                                     },
                                     onTogglePin = { viewModel.togglePin(item) },
-                                    onEdit = { editingItem = item },
+                                    onMoveVault = { viewModel.moveToVault(item) },
                                     onRetryFetch = { viewModel.retryMetadataFetch(item) },
-                                    onDelete = { viewModel.deleteNote(item) }
+                                    onDelete = { viewModel.deleteNote(item) },
+                                    modifier = Modifier.animateItem(
+                                        placementSpec = spring(
+                                            dampingRatio = Spring.DampingRatioLowBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    )
                                 )
                             }
                         }
@@ -355,23 +508,13 @@ fun LinkPadMainScreen(
         }
     }
 
-    editingItem?.let { item ->
-        EditNoteDialog(
-            item = item,
-            onDismiss = { editingItem = null },
-            onSave = { title, note ->
-                viewModel.editNote(item.id, title, note)
-                editingItem = null
-            }
-        )
-    }
-
     if (showAddDialog) {
         AddLinkDialog(
+            collections = state.collections,
             isSaving = state.isAddingLink,
             onDismiss = { showAddDialog = false },
-            onAddLink = { url, note ->
-                viewModel.addManualLink(url, note)
+            onAddLink = { url, note, colId, hidden ->
+                viewModel.addManualLink(url, note, colId, hidden)
             }
         )
     }
@@ -407,32 +550,28 @@ private fun EmptyNotepadState(modifier: Modifier = Modifier) {
         )
         Spacer(modifier = Modifier.height(10.dp))
         Text(
-            text = "Tap Share in Instagram, YouTube, Discord, Twitch, or any browser and pick LinkPad to save links with previews and notes.",
+            text = "Share links from Instagram, YouTube, Discord, Twitch, TikTok, or any browser into LinkPad for permanent thumbnails, timestamps, and notes.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
         Spacer(modifier = Modifier.height(18.dp))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PlatformBadge(platform = Platform.INSTAGRAM)
             PlatformBadge(platform = Platform.YOUTUBE)
+            PlatformBadge(platform = Platform.TIKTOK)
         }
         Spacer(modifier = Modifier.height(8.dp))
-        Row(
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             PlatformBadge(platform = Platform.DISCORD)
             PlatformBadge(platform = Platform.TWITCH)
         }
         Spacer(modifier = Modifier.height(18.dp))
         Text(
-            text = "Or tap + below to paste a URL directly.",
+            text = "Tip: Long-press the LinkPad title to jump into your Hidden Vault.",
             style = MaterialTheme.typography.labelMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center
         )
     }
 }
@@ -458,7 +597,7 @@ private fun NoMatchesState(modifier: Modifier = Modifier) {
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "Try a different search term or platform filter.",
+            text = "Try a different search term, platform, or collection filter.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
@@ -466,16 +605,15 @@ private fun NoMatchesState(modifier: Modifier = Modifier) {
     }
 }
 
-private fun openUrl(context: Context, url: String, onError: (String) -> Unit) {
+fun openExternalUrl(context: Context, url: String, onError: (String) -> Unit) {
     try {
-        val intent = Intent(Intent.ACTION_VIEW, url.toUri())
-        context.startActivity(intent)
+        context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri()))
     } catch (_: Exception) {
         onError("No app found to open this link")
     }
 }
 
-private fun copyUrl(context: Context, url: String) {
+fun copyUrlToClipboard(context: Context, url: String) {
     val clipboard = context.getSystemService<ClipboardManager>() ?: return
     clipboard.setPrimaryClip(ClipData.newPlainText("LinkPad URL", url))
 }

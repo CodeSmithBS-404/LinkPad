@@ -10,6 +10,7 @@ object PlatformDetector {
             hostMatches(host, "youtube.com", "youtu.be") -> Platform.YOUTUBE
             hostMatches(host, "discord.com", "discord.gg") -> Platform.DISCORD
             hostMatches(host, "twitch.tv") -> Platform.TWITCH
+            hostMatches(host, "tiktok.com") -> Platform.TIKTOK
             hostMatches(host, "x.com", "twitter.com") -> Platform.X
             hostMatches(host, "reddit.com", "redd.it") -> Platform.REDDIT
             else -> Platform.WEB
