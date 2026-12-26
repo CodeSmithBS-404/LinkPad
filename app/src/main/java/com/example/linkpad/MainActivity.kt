@@ -9,15 +9,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.example.linkpad.data.preferences.AppSettings
+import com.example.linkpad.data.preferences.AppearanceConfig
 import com.example.linkpad.notification.LinkNotificationManager
 import com.example.linkpad.ui.navigation.LinkPadNavHost
 import com.example.linkpad.ui.theme.LinkPadTheme
+import com.example.linkpad.update.UpdateCheckWorker
 
 class MainActivity : FragmentActivity() {
 
     private var pendingNoteId by mutableStateOf<Long?>(null)
     private var pendingCreateNote by mutableStateOf(false)
+    private var pendingOpenUpdateDialog by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -27,16 +29,18 @@ class MainActivity : FragmentActivity() {
         val app = application as LinkPadApplication
 
         setContent {
-            val settings by app.vaultPreferences.settingsFlow.collectAsStateWithLifecycle(
-                initialValue = AppSettings()
+            val appearanceConfig by app.appearancePreferences.configFlow.collectAsStateWithLifecycle(
+                initialValue = AppearanceConfig()
             )
-            LinkPadTheme(dynamicColor = settings.dynamicColorEnabled) {
+            LinkPadTheme(appearanceConfig = appearanceConfig) {
                 LinkPadNavHost(
                     app = app,
                     pendingDeepLinkNoteId = pendingNoteId,
                     pendingCreateNote = pendingCreateNote,
+                    pendingOpenUpdateDialog = pendingOpenUpdateDialog,
                     onDeepLinkConsumed = { pendingNoteId = null },
-                    onCreateNoteConsumed = { pendingCreateNote = false }
+                    onCreateNoteConsumed = { pendingCreateNote = false },
+                    onOpenUpdateDialogConsumed = { pendingOpenUpdateDialog = false }
                 )
             }
         }
@@ -57,6 +61,10 @@ class MainActivity : FragmentActivity() {
         if (intent?.getBooleanExtra(LinkNotificationManager.EXTRA_CREATE_NOTE, false) == true) {
             pendingCreateNote = true
             intent.removeExtra(LinkNotificationManager.EXTRA_CREATE_NOTE)
+        }
+        if (intent?.getBooleanExtra(UpdateCheckWorker.EXTRA_OPEN_UPDATE_DIALOG, false) == true) {
+            pendingOpenUpdateDialog = true
+            intent.removeExtra(UpdateCheckWorker.EXTRA_OPEN_UPDATE_DIALOG)
         }
     }
 }

@@ -17,6 +17,26 @@ class UrlExtractorTest {
     }
 
     @Test
+    fun extractsBareDomainsAndMultilineCaptionsWithEmojisAndHashtags() {
+        val igCaption = "🔥 Must watch lighting setup!\n\ninstagram.com/reel/DAbCdEf123/?igsh=xyz\n\n#reels #lighting"
+        assertEquals(
+            "https://instagram.com/reel/DAbCdEf123/?igsh=xyz",
+            UrlExtractor.extractFirstUrl(igCaption)
+        )
+
+        val ytCaption = "Great video by dev 👇\nyoutu.be/dQw4w9WgXcQ?si=abc123\n#android #compose"
+        assertEquals(
+            "https://youtu.be/dQw4w9WgXcQ?si=abc123",
+            UrlExtractor.extractFirstUrl(ytCaption)
+        )
+
+        assertEquals(
+            "https://x.com/androiddev/status/12345",
+            UrlExtractor.extractFirstUrl("Saw this thread: x.com/androiddev/status/12345!")
+        )
+    }
+
+    @Test
     fun keepsBalancedParenthesesInWikipediaUrl() {
         val raw = "Read https://en.wikipedia.org/wiki/Kotlin_(programming_language) today."
         assertEquals(

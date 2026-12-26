@@ -10,4 +10,6 @@
     <string name="saved_channel_desc">Rich notification cards when saving links or notes</string>
     <string name="quick_capture_channel_name">Quick-Capture Bar</string>
     <string name="quick_capture_channel_desc">Persistent notification bar for instant link and note capture</string>
+    <string name="updates_channel_name">App Updates</string>
+    <string name="updates_channel_desc">Notifications when a newer version of LinkPad is available on GitHub</string>
 </resources>

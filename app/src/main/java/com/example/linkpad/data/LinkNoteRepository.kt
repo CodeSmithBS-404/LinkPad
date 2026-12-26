@@ -217,28 +217,90 @@ class LinkNoteRepository(
         dao.deleteByIds(ids)
     }
 
-    suspend fun retryMetadataFetch(entity: LinkNoteEntity): LinkMetadata? {
+    suspend fun retryMetadataFetch(
+        entity: LinkNoteEntity,
+        clearLowRes: Boolean = false
+    ): LinkMetadata? {
         val targetUrl = entity.url ?: return null
+        val existingIsLowRes = if (clearLowRes) {
+            thumbnailStore.deleteIfLowRes(entity.localThumbnailPath)
+        } else {
+            thumbnailStore.isLowResThumbnail(entity.localThumbnailPath)
+        }
+
         val metadata = metadataFetcher.fetch(targetUrl)
         val updatedTitle = if (metadata.fetchedSuccessfully) metadata.title else entity.title
-        val updatedRemoteThumb = metadata.thumbnailUrl ?: entity.thumbnailUrl
-        val downloadedPath = if (!updatedRemoteThumb.isNullOrBlank()) {
-            val newPath = thumbnailStore.downloadAndSave(updatedRemoteThumb, entity.isHidden)
+        val candidateRemoteThumb = metadata.thumbnailUrl
+            ?: if (clearLowRes && existingIsLowRes) null else entity.thumbnailUrl
+        val downloadedPath = if (!candidateRemoteThumb.isNullOrBlank()) {
+            val newPath = thumbnailStore.downloadAndSave(candidateRemoteThumb, entity.isHidden)
             if (newPath != null && newPath != entity.localThumbnailPath) {
                 thumbnailStore.deleteThumbnail(entity.localThumbnailPath)
             }
-            newPath ?: entity.localThumbnailPath
+            when {
+                newPath != null -> newPath
+                clearLowRes && existingIsLowRes -> null
+                existingIsLowRes -> null
+                else -> entity.localThumbnailPath
+            }
+        } else if (clearLowRes && existingIsLowRes) {
+            null
         } else {
-            entity.localThumbnailPath
+            if (existingIsLowRes) null else entity.localThumbnailPath
         }
+
+        val finalRemoteThumb = if (downloadedPath == null && clearLowRes) null else candidateRemoteThumb
 
         dao.updateMetadata(
             id = entity.id,
+            title = updatedTitle,
+            thumbnailUrl = finalRemoteThumb,
+            localThumbnailPath = downloadedPath,
+            platform = metadata.platform.storageKey
+        )
+        return metadata
+    }
+
+    /**
+     * Enriches a newly saved link in the background without blocking ShareReceiverActivity.finish().
+     */
+    suspend fun enrichSavedLinkInBackground(
+        id: Long,
+        url: String,
+        isHidden: Boolean,
+        preserveUserTitle: Boolean
+    ): LinkNoteEntity? {
+        val existing = dao.getById(id) ?: return null
+        val metadata = metadataFetcher.fetch(url)
+        val updatedTitle = if (preserveUserTitle || !metadata.fetchedSuccessfully) existing.title else metadata.title
+        val updatedRemoteThumb = metadata.thumbnailUrl ?: existing.thumbnailUrl
+        val downloadedPath = if (!updatedRemoteThumb.isNullOrBlank()) {
+            thumbnailStore.downloadAndSave(updatedRemoteThumb, isHidden) ?: existing.localThumbnailPath
+        } else {
+            existing.localThumbnailPath
+        }
+        dao.updateMetadata(
+            id = id,
             title = updatedTitle,
             thumbnailUrl = updatedRemoteThumb,
             localThumbnailPath = downloadedPath,
             platform = metadata.platform.storageKey
         )
-        return metadata
+        return dao.getById(id)
+    }
+
+    suspend fun refreshAllHdThumbnails(onProgress: (done: Int, total: Int) -> Unit): Int {
+        val allLinks = dao.getAllSnapshot().filter { !it.url.isNullOrBlank() && it.entryType == EntryType.LINK.storageKey }
+        if (allLinks.isEmpty()) {
+            onProgress(0, 0)
+            return 0
+        }
+        var updatedCount = 0
+        allLinks.forEachIndexed { index, entity ->
+            val result = runCatching { retryMetadataFetch(entity, clearLowRes = true) }.getOrNull()
+            if (result != null && result.thumbnailUrl != null) updatedCount++
+            onProgress(index + 1, allLinks.size)
+        }
+        return updatedCount
     }
 }

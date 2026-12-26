@@ -46,11 +46,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.GridItemSpan
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
-import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
-import androidx.compose.foundation.lazy.staggeredgrid.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -353,43 +353,63 @@ fun LinkPadMainScreen(
                     modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    LazyRow(
-                        contentPadding = PaddingValues(start = 16.dp, end = 8.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        items(FeedFilter.entries) { filter ->
-                            val selected = state.selectedFilter == filter
-                            FilterChip(
-                                selected = selected,
-                                onClick = { viewModel.onFilterSelect(filter) },
-                                label = {
-                                    Text(
-                                        text = filter.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                        maxLines = 1
-                                    )
-                                },
-                                shape = RoundedCornerShape(50),
-                                colors = FilterChipDefaults.filterChipColors(
-                                    containerColor = ChipSurfaceDark,
-                                    selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
-                                    selectedLabelColor = MaterialTheme.colorScheme.primary
-                                ),
-                                border = FilterChipDefaults.filterChipBorder(
-                                    enabled = true,
+                    Box(modifier = Modifier.weight(1f)) {
+                        LazyRow(
+                            contentPadding = PaddingValues(start = 16.dp, end = 20.dp),
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            items(FeedFilter.entries) { filter ->
+                                val selected = state.selectedFilter == filter
+                                FilterChip(
                                     selected = selected,
-                                    borderColor = CardHairlineDark
-                                ),
-                                modifier = Modifier.height(34.dp)
-                            )
+                                    onClick = { viewModel.onFilterSelect(filter) },
+                                    label = {
+                                        Text(
+                                            text = filter.label,
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                            maxLines = 1
+                                        )
+                                    },
+                                    shape = RoundedCornerShape(50),
+                                    colors = FilterChipDefaults.filterChipColors(
+                                        containerColor = ChipSurfaceDark,
+                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                        selectedLabelColor = MaterialTheme.colorScheme.primary
+                                    ),
+                                    border = FilterChipDefaults.filterChipBorder(
+                                        enabled = true,
+                                        selected = selected,
+                                        borderColor = CardHairlineDark
+                                    ),
+                                    modifier = Modifier.height(34.dp)
+                                )
+                            }
                         }
+                        // Subtle right-edge fade so chips never slice harshly into the chevron button
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.CenterEnd)
+                                .width(22.dp)
+                                .height(34.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(
+                                            Color.Transparent,
+                                            MaterialTheme.colorScheme.background
+                                        )
+                                    )
+                                )
+                        )
                     }
                     if (state.collections.isNotEmpty()) {
+                        Spacer(modifier = Modifier.width(8.dp))
                         IconButton(
                             onClick = { showCollectionsRow = !showCollectionsRow },
-                            modifier = Modifier.padding(end = 6.dp).size(34.dp)
+                            modifier = Modifier
+                                .padding(end = 6.dp)
+                                .size(34.dp)
                         ) {
                             Icon(
                                 imageVector = if (showCollectionsRow) Icons.Rounded.ExpandLess else Icons.Rounded.ExpandMore,
@@ -454,15 +474,19 @@ fun LinkPadMainScreen(
                         )
                         noMatches -> NoMatchesState(modifier = Modifier.fillMaxSize())
                         isGrid -> {
-                            LazyVerticalStaggeredGrid(
-                                columns = StaggeredGridCells.Fixed(2),
+                            val gridCols = com.example.linkpad.ui.theme.LocalAppearanceConfig.current.gridDensity.columns
+                            LazyVerticalGrid(
+                                columns = GridCells.Fixed(gridCols),
                                 contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 96.dp),
                                 horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                verticalItemSpacing = 10.dp,
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.fillMaxSize()
                             ) {
                                 state.rediscoverCandidate?.let { candidate ->
-                                    item(key = "rediscover_card", span = StaggeredGridItemSpan.FullLine) {
+                                    item(
+                                        key = "rediscover_card",
+                                        span = { GridItemSpan(maxLineSpan) }
+                                    ) {
                                         RediscoverCard(
                                             item = candidate,
                                             onOpen = { onOpenDetail(candidate.id) },
@@ -470,7 +494,11 @@ fun LinkPadMainScreen(
                                         )
                                     }
                                 }
-                                items(items = state.notes, key = { it.id }) { item ->
+                                items(
+                                    items = state.notes,
+                                    key = { it.id },
+                                    contentType = { it.entryType }
+                                ) { item ->
                                     SwipeableLinkNoteCard(
                                         item = item,
                                         collection = item.collectionId?.let { collectionsById[it] },
@@ -532,7 +560,11 @@ fun LinkPadMainScreen(
                                         )
                                     }
                                 }
-                                items(items = state.notes, key = { it.id }) { item ->
+                                items(
+                                    items = state.notes,
+                                    key = { it.id },
+                                    contentType = { it.entryType }
+                                ) { item ->
                                     SwipeableLinkNoteCard(
                                         item = item,
                                         collection = item.collectionId?.let { collectionsById[it] },

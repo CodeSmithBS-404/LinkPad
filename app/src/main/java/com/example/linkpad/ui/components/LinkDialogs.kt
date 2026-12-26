@@ -1,5 +1,6 @@
 package com.example.linkpad.ui.components
 
+import android.content.ClipboardManager
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -14,6 +15,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Alarm
+import androidx.compose.material.icons.rounded.ContentPaste
 import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Link
 import androidx.compose.material.icons.rounded.Lock
@@ -43,8 +45,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import androidx.core.content.getSystemService
 import com.example.linkpad.data.local.CollectionEntity
 import com.example.linkpad.data.local.LinkNoteEntity
 import com.example.linkpad.data.metadata.UrlExtractor
@@ -67,6 +71,7 @@ fun AddLinkDialog(
     var selectedCollectionId by remember { mutableStateOf<Long?>(null) }
     var hideInVault by remember { mutableStateOf(defaultHidden) }
     var showUrlError by remember { mutableStateOf(false) }
+    val context = LocalContext.current
 
     val duplicateMatch = remember(urlInput) {
         val normalized = UrlExtractor.normalizeUserInput(urlInput)
@@ -94,6 +99,20 @@ fun AddLinkDialog(
                     },
                     label = { Text("Paste URL") },
                     placeholder = { Text("https://...") },
+                    trailingIcon = {
+                        androidx.compose.material3.IconButton(
+                            onClick = {
+                                val cm = context.getSystemService<ClipboardManager>()
+                                val clip = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()
+                                if (!clip.isNullOrBlank()) {
+                                    urlInput = clip
+                                    showUrlError = false
+                                }
+                            }
+                        ) {
+                            Icon(Icons.Rounded.ContentPaste, contentDescription = "Paste from clipboard")
+                        }
+                    },
                     singleLine = true,
                     isError = showUrlError,
                     supportingText = if (showUrlError) {

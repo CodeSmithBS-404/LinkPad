@@ -1,11 +1,14 @@
 package com.example.linkpad.data.local
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 import java.util.concurrent.TimeUnit
@@ -49,18 +52,50 @@ class LocalThumbnailStore(
                     return@withContext null
                 }
 
-                val extension = when {
-                    contentType.contains("png") -> "png"
-                    contentType.contains("webp") -> "webp"
-                    contentType.contains("gif") -> "gif"
-                    else -> "jpg"
+                val rawBytes = response.body.bytes()
+                if (rawBytes.isEmpty() || rawBytes.size > MAX_IMAGE_BYTES) return@withContext null
+
+                // Reject tiny favicons / low-res icons so they are never stretched full-bleed
+                val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size, bounds)
+                if (!isValidThumbnailDimensions(bounds.outWidth, bounds.outHeight)) {
+                    return@withContext null
                 }
 
-                val bytes = response.body.bytes()
-                if (bytes.isEmpty() || bytes.size > MAX_IMAGE_BYTES) return@withContext null
+                // Preserve crisp original bytes directly if valid and <= 2 MB and width <= 1440px
+                val needsResize = bounds.outWidth > MAX_WIDTH_PX
+                val finalBytes: ByteArray
+                val extension: String
+
+                if (!needsResize && rawBytes.size <= DIRECT_SAVE_MAX_BYTES) {
+                    finalBytes = rawBytes
+                    extension = when {
+                        contentType.contains("png") -> "png"
+                        contentType.contains("webp") -> "webp"
+                        contentType.contains("gif") -> "gif"
+                        else -> "jpg"
+                    }
+                } else {
+                    val decoded = BitmapFactory.decodeByteArray(rawBytes, 0, rawBytes.size)
+                        ?: return@withContext null
+                    val targetBmp = if (decoded.width > MAX_WIDTH_PX) {
+                        val scale = MAX_WIDTH_PX.toFloat() / decoded.width.toFloat()
+                        val newH = (decoded.height * scale).toInt().coerceAtLeast(1)
+                        Bitmap.createScaledBitmap(decoded, MAX_WIDTH_PX, newH, true).also {
+                            if (it !== decoded) decoded.recycle()
+                        }
+                    } else {
+                        decoded
+                    }
+                    val stream = ByteArrayOutputStream()
+                    targetBmp.compress(Bitmap.CompressFormat.JPEG, JPEG_QUALITY, stream)
+                    targetBmp.recycle()
+                    finalBytes = stream.toByteArray()
+                    extension = "jpg"
+                }
 
                 val file = File(targetDir, "thumb_${UUID.randomUUID()}.$extension")
-                file.writeBytes(bytes)
+                file.writeBytes(finalBytes)
                 file.absolutePath
             }
         } catch (e: CancellationException) {
@@ -70,9 +105,6 @@ class LocalThumbnailStore(
         }
     }
 
-    /**
-     * Moves a local thumbnail between thumbs/ and vault_thumbs/ when a note's hidden state changes.
-     */
     suspend fun moveThumbnail(
         currentPath: String?,
         toHidden: Boolean
@@ -114,6 +146,33 @@ class LocalThumbnailStore(
         }
     }
 
+    /**
+     * Checks natural image dimensions without decoding full pixels.
+     * Returns true if the file is missing, unreadable, or smaller than 240x140 px.
+     */
+    fun isLowResThumbnail(path: String?): Boolean {
+        if (path.isNullOrBlank()) return true
+        return try {
+            val file = File(path)
+            if (!file.exists()) return true
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            !isValidThumbnailDimensions(bounds.outWidth, bounds.outHeight)
+        } catch (_: Exception) {
+            true
+        }
+    }
+
+    suspend fun deleteIfLowRes(path: String?): Boolean = withContext(Dispatchers.IO) {
+        if (path.isNullOrBlank()) return@withContext false
+        if (isLowResThumbnail(path)) {
+            deleteThumbnail(path)
+            true
+        } else {
+            false
+        }
+    }
+
     private fun isManagedPath(file: File): Boolean {
         val parentPath = file.parentFile?.absolutePath ?: return false
         return parentPath == normalDir.absolutePath || parentPath == vaultDir.absolutePath
@@ -130,12 +189,20 @@ class LocalThumbnailStore(
     }
 
     companion object {
-        private const val MAX_IMAGE_BYTES = 6 * 1024 * 1024 // 6 MB
+        const val MIN_THUMB_WIDTH_PX = 240
+        const val MIN_THUMB_HEIGHT_PX = 140
+        private const val MAX_IMAGE_BYTES = 10 * 1024 * 1024 // 10 MB download ceiling
+        private const val DIRECT_SAVE_MAX_BYTES = 2 * 1024 * 1024 // 2 MB lossless passthrough
+        private const val MAX_WIDTH_PX = 1440
+        private const val JPEG_QUALITY = 92
+
+        fun isValidThumbnailDimensions(width: Int, height: Int): Boolean =
+            width >= MIN_THUMB_WIDTH_PX && height >= MIN_THUMB_HEIGHT_PX
 
         private fun defaultClient(): OkHttpClient = OkHttpClient.Builder()
             .connectTimeout(6, TimeUnit.SECONDS)
-            .readTimeout(6, TimeUnit.SECONDS)
-            .callTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(8, TimeUnit.SECONDS)
+            .callTimeout(10, TimeUnit.SECONDS)
             .followRedirects(true)
             .followSslRedirects(true)
             .build()

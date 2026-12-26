@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -22,14 +23,15 @@ import com.example.linkpad.data.local.LinkNoteEntity
 import com.example.linkpad.data.metadata.PlatformDetector
 import com.example.linkpad.data.metadata.UrlExtractor
 import com.example.linkpad.data.model.EntryType
-import com.example.linkpad.data.preferences.AppSettings
 import com.example.linkpad.domain.dsa.InvertedIndexRecommender
 import com.example.linkpad.domain.dsa.UrlCanonicalizerAndDedup
 import com.example.linkpad.notification.LinkNotificationManager
 import com.example.linkpad.ui.theme.LinkPadTheme
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.time.Duration.Companion.milliseconds
 
 class ShareReceiverActivity : ComponentActivity() {
@@ -37,8 +39,9 @@ class ShareReceiverActivity : ComponentActivity() {
     private var uiState by mutableStateOf(ShareUiState())
     private var userEditedTitle = false
     private var userPickedCollection = false
-    private var pendingClipboardRead = false
+    private var pendingExplicitTileClipboardRead = false
     private var initializedContent = false
+    private var metadataFinished = false
     private var sharedStreamUris: List<Uri> = emptyList()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -49,10 +52,12 @@ class ShareReceiverActivity : ComponentActivity() {
         handleIncomingIntent(intent)
 
         setContent {
-            val settings by app.vaultPreferences.settingsFlow.collectAsStateWithLifecycle(initialValue = AppSettings())
+            val appearanceConfig by app.appearancePreferences.configFlow.collectAsStateWithLifecycle(
+                initialValue = com.example.linkpad.data.preferences.AppearanceConfig()
+            )
             val collections by app.repository.observeCollections().collectAsStateWithLifecycle(initialValue = emptyList())
 
-            LinkPadTheme(dynamicColor = settings.dynamicColorEnabled) {
+            LinkPadTheme(appearanceConfig = appearanceConfig) {
                 if (initializedContent) {
                     ShareBottomSheet(
                         state = uiState,
@@ -91,8 +96,9 @@ class ShareReceiverActivity : ComponentActivity() {
         setIntent(intent)
         userEditedTitle = false
         userPickedCollection = false
-        pendingClipboardRead = false
+        pendingExplicitTileClipboardRead = false
         initializedContent = false
+        metadataFinished = false
         sharedStreamUris = emptyList()
         handleIncomingIntent(intent)
     }
@@ -102,16 +108,18 @@ class ShareReceiverActivity : ComponentActivity() {
             finish()
             return
         }
+        Log.d(TAG, "Intent received: action=${intent.action}, type=${intent.type}, data=${intent.data}")
 
         val fromVaultShortcut = Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q &&
             intent.getStringExtra(Intent.EXTRA_SHORTCUT_ID) == DirectShareShortcuts.SHORTCUT_SAVE_VAULT
         val preHideInVault = intent.getBooleanExtra(EXTRA_HIDE_IN_VAULT, false) || fromVaultShortcut
 
-        val isClipboardMode = intent.action == ACTION_SAVE_CLIPBOARD ||
+        // Clipboard reading happens ONLY when user explicitly tapped the Quick Settings Tile / Quick Capture button.
+        val isExplicitClipboardAction = intent.action == ACTION_SAVE_CLIPBOARD ||
             intent.getBooleanExtra(EXTRA_READ_CLIPBOARD, false)
 
-        if (isClipboardMode) {
-            pendingClipboardRead = true
+        if (isExplicitClipboardAction) {
+            pendingExplicitTileClipboardRead = true
             uiState = ShareUiState(isHidden = preHideInVault, isFetchingMetadata = true)
             return
         }
@@ -119,7 +127,8 @@ class ShareReceiverActivity : ComponentActivity() {
         when (intent.action) {
             Intent.ACTION_SEND -> {
                 val streamUri = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
-                val sharedUrl = extractUrlFromTextExtras(intent)
+                val sharedUrl = extractUrlInPriorityOrder(intent)
+                Log.d(TAG, "Extracted URL=$sharedUrl, streamUri=$streamUri")
                 when {
                     sharedUrl != null -> startWithUrl(sharedUrl, preHideInVault)
                     streamUri != null -> startWithFiles(listOf(streamUri), intent.getStringExtra(Intent.EXTRA_SUBJECT), preHideInVault)
@@ -133,7 +142,8 @@ class ShareReceiverActivity : ComponentActivity() {
             Intent.ACTION_SEND_MULTIPLE -> {
                 val uris = IntentCompat.getParcelableArrayListExtra(intent, Intent.EXTRA_STREAM, Uri::class.java)
                     ?.filterNotNull().orEmpty()
-                val sharedUrl = extractUrlFromTextExtras(intent)
+                val sharedUrl = extractUrlInPriorityOrder(intent)
+                Log.d(TAG, "SEND_MULTIPLE URL=$sharedUrl, fileCount=${uris.size}")
                 when {
                     uris.isNotEmpty() -> startWithFiles(uris, intent.getStringExtra(Intent.EXTRA_SUBJECT), preHideInVault)
                     sharedUrl != null -> startWithUrl(sharedUrl, preHideInVault)
@@ -153,12 +163,14 @@ class ShareReceiverActivity : ComponentActivity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && pendingClipboardRead && !initializedContent) {
-            pendingClipboardRead = false
+        // Explicit user-triggered Quick Settings Tile / Quick Capture Bar action only
+        if (hasFocus && pendingExplicitTileClipboardRead && !initializedContent) {
+            pendingExplicitTileClipboardRead = false
             val clipboard = getSystemService<ClipboardManager>()
             val clipText = clipboard?.primaryClip?.getItemAt(0)?.coerceToText(this)?.toString()
             val extracted = UrlExtractor.extractFirstUrl(clipText)
                 ?: clipText?.let { UrlExtractor.normalizeUserInput(it) }
+            Log.d(TAG, "Explicit tile clipboard extraction URL=$extracted")
 
             if (extracted == null) {
                 Toast.makeText(this, "No URL found in clipboard", Toast.LENGTH_SHORT).show()
@@ -169,9 +181,40 @@ class ShareReceiverActivity : ComponentActivity() {
         }
     }
 
+    /**
+     * Priority order:
+     * 1. Intent.EXTRA_TEXT
+     * 2. intent.clipData?.getItemAt(0)?.coerceToText(this)
+     * 3. Intent.EXTRA_SUBJECT
+     * 4. intent.data
+     */
+    private fun extractUrlInPriorityOrder(intent: Intent): String? {
+        val extraText = intent.getStringExtra(Intent.EXTRA_TEXT)
+        UrlExtractor.extractFirstUrl(extraText)?.let { return it }
+
+        val textList = intent.getStringArrayListExtra(Intent.EXTRA_TEXT)?.joinToString("\n")
+        UrlExtractor.extractFirstUrl(textList)?.let { return it }
+
+        val clipText = runCatching {
+            if (intent.clipData != null && intent.clipData!!.itemCount > 0) {
+                intent.clipData!!.getItemAt(0)?.coerceToText(this)?.toString()
+            } else null
+        }.getOrNull()
+        UrlExtractor.extractFirstUrl(clipText)?.let { return it }
+
+        val extraSubject = intent.getStringExtra(Intent.EXTRA_SUBJECT)
+        UrlExtractor.extractFirstUrl(extraSubject)?.let { return it }
+
+        val dataUri = intent.data?.toString()
+        UrlExtractor.extractFirstUrl(dataUri)?.let { return it }
+
+        return null
+    }
+
     private fun startWithFiles(uris: List<Uri>, subject: String?, hideInVault: Boolean) {
         sharedStreamUris = uris
         initializedContent = true
+        metadataFinished = true
         val initialTitle = subject?.takeIf { it.isNotBlank() }
             ?: if (uris.size > 1) "${uris.size} Shared Files" else "Shared File"
 
@@ -191,6 +234,7 @@ class ShareReceiverActivity : ComponentActivity() {
 
     private fun startWithUrl(extractedUrl: String, hideInVault: Boolean) {
         initializedContent = true
+        metadataFinished = false
         val detectedPlatform = PlatformDetector.detect(extractedUrl)
         val initialTitle = PlatformDetector.fallbackTitle(extractedUrl, detectedPlatform)
         val createdAt = System.currentTimeMillis()
@@ -212,7 +256,6 @@ class ShareReceiverActivity : ComponentActivity() {
 
         val app = application as LinkPadApplication
         lifecycleScope.launch {
-            // Check O(1) duplicate + smart collection suggestion in parallel with metadata fetch
             val existingItems = app.repository.observeVisibleNotes().first()
             val collections = app.repository.observeCollections().first()
             val dupIndex = UrlCanonicalizerAndDedup.DuplicateIndex(existingItems)
@@ -229,6 +272,7 @@ class ShareReceiverActivity : ComponentActivity() {
                 existingItems = existingItems
             )
 
+            metadataFinished = true
             uiState = uiState.copy(
                 title = if (userEditedTitle) uiState.title else metadata.title,
                 thumbnailUrl = metadata.thumbnailUrl,
@@ -241,15 +285,6 @@ class ShareReceiverActivity : ComponentActivity() {
         }
     }
 
-    private fun extractUrlFromTextExtras(intent: Intent): String? {
-        val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)
-        val subjectText = intent.getStringExtra(Intent.EXTRA_SUBJECT)
-        val textList = intent.getStringArrayListExtra(Intent.EXTRA_TEXT)?.joinToString(" ")
-        return UrlExtractor.extractFirstUrl(sharedText)
-            ?: UrlExtractor.extractFirstUrl(subjectText)
-            ?: UrlExtractor.extractFirstUrl(textList)
-    }
-
     private fun openExistingInMain(existing: LinkNoteEntity) {
         val openIntent = Intent(this, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
@@ -259,66 +294,98 @@ class ShareReceiverActivity : ComponentActivity() {
         finish()
     }
 
+    /**
+     * Guaranteed non-blocking save: writes immediately to Room on Dispatchers.IO BEFORE calling finish(),
+     * and delegates any unfinished metadata/thumbnail download to applicationScope so finish() never cancels it.
+     */
     private fun saveAndFinish() {
         if (uiState.isSaving || uiState.savedSuccess) return
         uiState = uiState.copy(isSaving = true)
         val app = application as LinkPadApplication
         val current = uiState
+        val needsBackgroundEnrich = current.entryType == EntryType.LINK && !metadataFinished
+        val preserveTitle = userEditedTitle
 
         lifecycleScope.launch {
-            val settings = app.vaultPreferences.currentSettings()
-            val savedId = if (current.entryType == EntryType.FILE && sharedStreamUris.isNotEmpty()) {
-                val imported = sharedStreamUris.mapNotNull { uri ->
-                    app.repository.fileStore.importFromUri(uri, isHidden = current.isHidden)
+            val settings = withContext(Dispatchers.IO) { app.vaultPreferences.currentSettings() }
+            val savedId = withContext(Dispatchers.IO) {
+                if (current.entryType == EntryType.FILE && sharedStreamUris.isNotEmpty()) {
+                    val imported = sharedStreamUris.mapNotNull { uri ->
+                        app.repository.fileStore.importFromUri(uri, isHidden = current.isHidden)
+                    }
+                    if (imported.isEmpty()) return@withContext -1L
+                    app.repository.saveNote(
+                        url = null,
+                        title = current.title.ifBlank { imported.first().displayName },
+                        note = current.note,
+                        thumbnailUrl = null,
+                        platform = "WEB",
+                        entryType = EntryType.FILE,
+                        collectionId = current.selectedCollectionId,
+                        attachments = imported,
+                        isHidden = current.isHidden,
+                        createdAt = current.createdAt
+                    )
+                } else {
+                    app.repository.saveNote(
+                        url = current.url,
+                        title = current.title.ifBlank {
+                            PlatformDetector.fallbackTitle(current.url, current.platform)
+                        },
+                        note = current.note,
+                        thumbnailUrl = current.thumbnailUrl,
+                        platform = current.platform.storageKey,
+                        entryType = EntryType.LINK,
+                        collectionId = current.selectedCollectionId,
+                        isHidden = current.isHidden,
+                        createdAt = current.createdAt
+                    )
                 }
-                if (imported.isEmpty()) {
-                    Toast.makeText(this@ShareReceiverActivity, "Couldn't read shared file", Toast.LENGTH_SHORT).show()
-                    uiState = uiState.copy(isSaving = false)
-                    return@launch
-                }
-                app.repository.saveNote(
-                    url = null,
-                    title = current.title.ifBlank { imported.first().displayName },
-                    note = current.note,
-                    thumbnailUrl = null,
-                    platform = "WEB",
-                    entryType = EntryType.FILE,
-                    collectionId = current.selectedCollectionId,
-                    attachments = imported,
-                    isHidden = current.isHidden,
-                    createdAt = current.createdAt
-                )
-            } else {
-                app.repository.saveNote(
-                    url = current.url,
-                    title = current.title.ifBlank {
-                        PlatformDetector.fallbackTitle(current.url, current.platform)
-                    },
-                    note = current.note,
-                    thumbnailUrl = current.thumbnailUrl,
-                    platform = current.platform.storageKey,
-                    entryType = EntryType.LINK,
-                    collectionId = current.selectedCollectionId,
-                    isHidden = current.isHidden,
-                    createdAt = current.createdAt
-                )
             }
 
-            if (current.isHidden) {
-                app.saveSoundPlayer.playVaultAction(settings.soundPreset)
-            } else {
-                app.saveSoundPlayer.play(settings.soundPreset)
+            if (savedId <= 0L) {
+                Toast.makeText(this@ShareReceiverActivity, "Couldn't read shared file", Toast.LENGTH_SHORT).show()
+                uiState = uiState.copy(isSaving = false)
+                return@launch
             }
-            app.repository.getNoteById(savedId)?.let { entity ->
-                app.notificationManager.showSavedNotification(entity, settings.hideContentOnLockscreen)
+
+            Log.d(TAG, "DB row saved immediately: id=$savedId, hidden=${current.isHidden}, needsEnrich=$needsBackgroundEnrich")
+
+            // Offload sound + background enrichment + rich notification to applicationScope (survives finish())
+            app.applicationScope.launch {
+                if (current.isHidden) {
+                    app.saveSoundPlayer.playVaultAction(settings.soundPreset)
+                } else {
+                    app.saveSoundPlayer.play(settings.soundPreset)
+                }
+                val finalEntity = if (needsBackgroundEnrich) {
+                    app.repository.enrichSavedLinkInBackground(
+                        id = savedId,
+                        url = current.url,
+                        isHidden = current.isHidden,
+                        preserveUserTitle = preserveTitle
+                    )
+                } else {
+                    app.repository.getNoteById(savedId)
+                }
+                finalEntity?.let { entity ->
+                    app.notificationManager.showSavedNotification(entity, settings.hideContentOnLockscreen)
+                }
             }
+
+            Toast.makeText(
+                this@ShareReceiverActivity,
+                if (current.isHidden) "Saved to Hidden Vault" else "Saved to LinkPad",
+                Toast.LENGTH_SHORT
+            ).show()
             uiState = uiState.copy(isSaving = false, savedSuccess = true)
-            delay(650.milliseconds)
+            delay(420.milliseconds)
             finish()
         }
     }
 
     companion object {
+        private const val TAG = "LinkPadShare"
         const val ACTION_SAVE_CLIPBOARD = "com.example.linkpad.ACTION_SAVE_CLIPBOARD"
         const val EXTRA_HIDE_IN_VAULT = "extra_hide_in_vault"
         const val EXTRA_READ_CLIPBOARD = "extra_read_clipboard"

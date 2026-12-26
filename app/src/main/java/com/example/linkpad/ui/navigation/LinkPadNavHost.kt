@@ -4,21 +4,30 @@ import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.linkpad.BuildConfig
 import com.example.linkpad.LinkPadApplication
 import com.example.linkpad.data.model.EntryType
 import com.example.linkpad.ui.detail.LinkDetailScreen
 import com.example.linkpad.ui.main.LinkPadMainScreen
 import com.example.linkpad.ui.main.MainViewModel
+import com.example.linkpad.ui.settings.AppearanceStudioScreen
 import com.example.linkpad.ui.settings.SettingsScreen
 import com.example.linkpad.ui.trash.TrashScreen
 import com.example.linkpad.ui.vault.HiddenVaultScreen
+import com.example.linkpad.update.ReleaseInfo
+import com.example.linkpad.update.UpdateBottomSheet
+import com.example.linkpad.update.UpdateCheckResult
 import kotlinx.coroutines.launch
 
 private object Routes {
@@ -26,6 +35,7 @@ private object Routes {
     const val DETAIL = "detail/{noteId}"
     const val VAULT = "vault"
     const val SETTINGS = "settings"
+    const val APPEARANCE = "appearance"
     const val TRASH = "trash"
 
     fun detail(noteId: Long): String = "detail/$noteId"
@@ -37,11 +47,14 @@ fun LinkPadNavHost(
     app: LinkPadApplication,
     pendingDeepLinkNoteId: Long?,
     pendingCreateNote: Boolean,
+    pendingOpenUpdateDialog: Boolean,
     onDeepLinkConsumed: () -> Unit,
-    onCreateNoteConsumed: () -> Unit
+    onCreateNoteConsumed: () -> Unit,
+    onOpenUpdateDialogConsumed: () -> Unit
 ) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
+    var availableRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
 
     LaunchedEffect(pendingDeepLinkNoteId) {
         if (pendingDeepLinkNoteId != null && pendingDeepLinkNoteId > 0L) {
@@ -63,6 +76,16 @@ fun LinkPadNavHost(
                     entryType = EntryType.NOTE
                 )
                 navController.navigate(Routes.detail(id))
+            }
+        }
+    }
+
+    LaunchedEffect(pendingOpenUpdateDialog) {
+        if (pendingOpenUpdateDialog) {
+            onOpenUpdateDialogConsumed()
+            when (val res = app.updateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)) {
+                is UpdateCheckResult.Available -> availableRelease = res.release
+                else -> Unit
             }
         }
     }
@@ -122,10 +145,21 @@ fun LinkPadNavHost(
             composable(Routes.SETTINGS) {
                 SettingsScreen(
                     preferences = app.vaultPreferences,
+                    repository = app.repository,
                     backupManager = app.backupManager,
                     soundPlayer = app.saveSoundPlayer,
                     notificationManager = app.notificationManager,
+                    updateChecker = app.updateChecker,
+                    apkDownloader = app.apkDownloader,
+                    onOpenAppearance = { navController.navigate(Routes.APPEARANCE) },
                     onOpenTrash = { navController.navigate(Routes.TRASH) },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
+            composable(Routes.APPEARANCE) {
+                AppearanceStudioScreen(
+                    appearancePreferences = app.appearancePreferences,
                     onBack = { navController.popBackStack() }
                 )
             }
@@ -137,5 +171,13 @@ fun LinkPadNavHost(
                 )
             }
         }
+    }
+
+    availableRelease?.let { release ->
+        UpdateBottomSheet(
+            release = release,
+            downloader = app.apkDownloader,
+            onDismiss = { availableRelease = null }
+        )
     }
 }

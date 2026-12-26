@@ -94,6 +94,9 @@ import com.example.linkpad.data.model.AttachmentMeta
 import com.example.linkpad.data.model.ChecklistItem
 import com.example.linkpad.data.model.EntryJsonCodec
 import com.example.linkpad.data.model.EntryType
+import com.example.linkpad.data.preferences.CardStyle
+import com.example.linkpad.data.preferences.ThumbnailStyle
+import com.example.linkpad.ui.theme.LocalAppearanceConfig
 import com.example.linkpad.ui.theme.VaultAccent
 import com.example.linkpad.util.DateTimeFormatter
 
@@ -309,6 +312,12 @@ fun LinkNoteCard(
     )
     var menuExpanded by remember { mutableStateOf(false) }
 
+    val appearance = LocalAppearanceConfig.current
+    val cardCorner = appearance.cornerRoundness.radius
+    val thumbAspect = appearance.thumbnailStyle.aspectRatio
+    val showLinkThumbnail = entryType == EntryType.LINK && appearance.thumbnailStyle != ThumbnailStyle.TEXT_ONLY
+    val isCompactRow = appearance.cardStyle == CardStyle.COMPACT && !isGridMode
+
     val cardBgColor = when {
         isSelected -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
         colorTag != null -> androidx.compose.ui.graphics.lerp(
@@ -316,19 +325,27 @@ fun LinkNoteCard(
             colorTag,
             0.08f
         )
+        appearance.cardStyle == CardStyle.FLAT -> MaterialTheme.colorScheme.background
+        appearance.cardStyle == CardStyle.ELEVATED -> MaterialTheme.colorScheme.surfaceVariant
         else -> MaterialTheme.colorScheme.surface
     }
 
+    val cardElevation = when (appearance.cardStyle) {
+        CardStyle.ELEVATED -> if (item.isPinned || isSelected) 5.dp else 3.dp
+        CardStyle.FLAT -> 0.dp
+        CardStyle.GLASS, CardStyle.COMPACT -> if (item.isPinned || isSelected) 2.dp else 0.5.dp
+    }
+
     val thumbShape = RoundedCornerShape(
-        topStart = if (isGridMode) 16.dp else 20.dp,
-        topEnd = if (isGridMode) 16.dp else 20.dp
+        topStart = cardCorner,
+        topEnd = cardCorner
     )
 
     val thumbnailModifier = if (sharedTransitionScope != null && animatedVisibilityScope != null && !inSelectionMode) {
         with(sharedTransitionScope) {
             Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+                .aspectRatio(thumbAspect ?: (16f / 9f))
                 .clip(thumbShape)
                 .sharedElement(
                     sharedContentState = rememberSharedContentState(key = "thumb_${item.id}"),
@@ -344,7 +361,7 @@ fun LinkNoteCard(
     } else {
         Modifier
             .fillMaxWidth()
-            .aspectRatio(16f / 9f)
+            .aspectRatio(thumbAspect ?: (16f / 9f))
             .clip(thumbShape)
     }
 
@@ -369,10 +386,10 @@ fun LinkNoteCard(
                 onClick = onClick,
                 onLongClick = onLongClick
             ),
-        shape = RoundedCornerShape(if (isGridMode) 16.dp else 20.dp),
+        shape = RoundedCornerShape(cardCorner),
         colors = CardDefaults.cardColors(containerColor = cardBgColor),
         border = BorderStroke(
-            width = if (isSelected || item.isPinned) 1.5.dp else 1.dp,
+            width = if (isSelected || item.isPinned) 1.5.dp else if (appearance.cardStyle == CardStyle.FLAT) 0.5.dp else 1.dp,
             color = when {
                 isSelected -> MaterialTheme.colorScheme.primary
                 item.isPinned -> MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
@@ -381,11 +398,76 @@ fun LinkNoteCard(
                 else -> MaterialTheme.colorScheme.outlineVariant
             }
         ),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (item.isPinned || isSelected) 2.dp else 0.5.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = cardElevation)
     ) {
+        if (isCompactRow) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (showLinkThumbnail) {
+                    Box(
+                        modifier = Modifier
+                            .size(width = 96.dp, height = 72.dp)
+                            .clip(RoundedCornerShape((cardCorner - 4.dp).coerceAtLeast(6.dp)))
+                    ) {
+                        LinkThumbnail(
+                            localThumbnailPath = item.localThumbnailPath,
+                            thumbnailUrl = item.thumbnailUrl,
+                            platform = platform,
+                            url = item.url.orEmpty(),
+                            title = item.title,
+                            isLoading = isRetrying,
+                            compact = true,
+                            modifier = Modifier.matchParentSize()
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (entryType == EntryType.LINK) {
+                            PlatformBadge(platform = platform, compact = true)
+                        } else {
+                            EntryTypeBadge(entryType = entryType, accent = colorTag ?: MaterialTheme.colorScheme.primary)
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = formattedDate,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = item.title,
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    if (item.note.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = item.note,
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            return@Card
+        }
+
         Column {
-            // Top visual area depends on entryType
-            if (entryType == EntryType.LINK) {
+            // Top visual area depends on entryType and thumbnailStyle
+            if (showLinkThumbnail) {
                 Box(modifier = thumbnailModifier) {
                     LinkThumbnail(
                         localThumbnailPath = item.localThumbnailPath,
@@ -397,15 +479,15 @@ fun LinkNoteCard(
                         compact = isGridMode,
                         modifier = Modifier.matchParentSize()
                     )
-                    // Subtle bottom gradient scrim for OLED depth
+                    // Subtle bottom gradient scrim for OLED depth & readable glass collection pill
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(52.dp)
+                            .height(56.dp)
                             .align(Alignment.BottomCenter)
                             .background(
                                 Brush.verticalGradient(
-                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.45f))
+                                    colors = listOf(Color.Transparent, Color.Black.copy(alpha = 0.62f))
                                 )
                             )
                     )
@@ -439,6 +521,40 @@ fun LinkNoteCard(
                             }
                         }
                     }
+                    // Floating glass collection pill at bottom-left inside thumbnail overlay
+                    // so having or omitting a Collection NEVER shifts grid card heights
+                    if (isGridMode && collection != null) {
+                        val colAccent = remember(collection.colorHex) { parseHexColor(collection.colorHex) }
+                        Surface(
+                            modifier = Modifier
+                                .align(Alignment.BottomStart)
+                                .padding(horizontal = 8.dp, vertical = 7.dp),
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xB30B0D14),
+                            border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.18f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = collectionIcon(collection.iconName),
+                                    contentDescription = null,
+                                    tint = colAccent,
+                                    modifier = Modifier.size(11.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = collection.name,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White.copy(alpha = 0.94f),
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
                     CardOverlays(
                         isPinned = item.isPinned,
                         hasReminder = item.reminderAt != null && item.reminderAt > System.currentTimeMillis(),
@@ -462,41 +578,45 @@ fun LinkNoteCard(
                     .padding(horizontal = if (isGridMode) 10.dp else 14.dp)
                     .padding(top = if (isGridMode) 8.dp else 12.dp, bottom = 4.dp)
             ) {
-                // Header badges + timestamp
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                        modifier = Modifier.weight(1f, fill = false)
+                // Header badges + timestamp (omitted for Grid link cards because badges live on thumbnail overlay)
+                if (!isGridMode || !showLinkThumbnail) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        if (entryType != EntryType.LINK) {
-                            EntryTypeBadge(entryType = entryType, accent = colorTag ?: MaterialTheme.colorScheme.primary)
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp),
+                            modifier = Modifier.weight(1f, fill = false)
+                        ) {
+                            if (entryType != EntryType.LINK) {
+                                EntryTypeBadge(entryType = entryType, accent = colorTag ?: MaterialTheme.colorScheme.primary)
+                            }
+                            collection?.let { CollectionBadge(collection = it) }
                         }
-                        collection?.let { CollectionBadge(collection = it) }
+                        if (entryType != EntryType.LINK && (item.isPinned || inSelectionMode)) {
+                            Icon(
+                                imageVector = if (inSelectionMode) Icons.Rounded.CheckCircle else Icons.Rounded.PushPin,
+                                contentDescription = null,
+                                tint = if (isSelected || item.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        } else if (!isGridMode) {
+                            Text(
+                                text = formattedDate,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1
+                            )
+                        }
                     }
-                    if (entryType != EntryType.LINK && (item.isPinned || inSelectionMode)) {
-                        Icon(
-                            imageVector = if (inSelectionMode) Icons.Rounded.CheckCircle else Icons.Rounded.PushPin,
-                            contentDescription = null,
-                            tint = if (isSelected || item.isPinned) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    } else if (!isGridMode) {
-                        Text(
-                            text = formattedDate,
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1
-                        )
+                    if (isGridMode) {
+                        Spacer(modifier = Modifier.height(3.dp))
                     }
                 }
 
                 if (isGridMode) {
-                    Spacer(modifier = Modifier.height(3.dp))
                     Text(
                         text = formattedDate,
                         style = MaterialTheme.typography.labelSmall,
@@ -506,147 +626,258 @@ fun LinkNoteCard(
                     )
                 }
 
-                Spacer(modifier = Modifier.height(if (isGridMode) 6.dp else 8.dp))
+                Spacer(modifier = Modifier.height(if (isGridMode) 5.dp else 8.dp))
 
                 Text(
                     text = item.title,
                     style = if (isGridMode) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium,
                     fontWeight = FontWeight.SemiBold,
+                    minLines = if (isGridMode) 2 else 1,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis,
                     color = MaterialTheme.colorScheme.onSurface,
                     modifier = titleModifier
                 )
 
-                // Inline interactive checklist preview directly on card
-                if (entryType == EntryType.CHECKLIST && checklistItems.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    val previewItems = checklistItems.take(if (isGridMode) 3 else 4)
-                    val checkedCount = checklistItems.count { it.isChecked }
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        previewItems.forEach { checkItem ->
-                            ChecklistPreviewRow(
-                                item = checkItem,
-                                onToggle = {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    onToggleChecklistItem(checkItem.id)
-                                }
-                            )
-                        }
-                        val remaining = checklistItems.size - previewItems.size
-                        Text(
-                            text = buildString {
-                                append("$checkedCount/${checklistItems.size} done")
-                                if (remaining > 0) append(" • +$remaining more")
-                            },
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-
-                // File attachment preview badge
-                if (attachments.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(8.dp))
-                    val first = attachments.first()
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
-                        modifier = Modifier.fillMaxWidth()
+                if (isGridMode) {
+                    // Uniform single-line note/checklist/file preview slot keeps every card in a row aligned
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(26.dp),
+                        contentAlignment = Alignment.CenterStart
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = attachmentIcon(first),
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = first.displayName,
-                                style = MaterialTheme.typography.bodySmall,
-                                fontWeight = FontWeight.Medium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            if (attachments.size > 1) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "+${attachments.size - 1}",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = MaterialTheme.colorScheme.primary
+                        when {
+                            entryType == EntryType.CHECKLIST && checklistItems.isNotEmpty() -> {
+                                val firstCheck = checklistItems.first()
+                                val checkedCount = checklistItems.count { it.isChecked }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        ChecklistPreviewRow(
+                                            item = firstCheck,
+                                            onToggle = {
+                                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                onToggleChecklistItem(firstCheck.id)
+                                            }
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "$checkedCount/${checklistItems.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 1
+                                    )
+                                }
+                            }
+                            attachments.isNotEmpty() -> {
+                                val first = attachments.first()
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = attachmentIcon(first),
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(13.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(5.dp))
+                                        Text(
+                                            text = first.displayName,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                    }
+                                }
+                            }
+                            item.note.isNotBlank() -> {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.StickyNote2,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(12.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = item.note,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                            item.reminderAt != null && item.reminderAt > System.currentTimeMillis() -> {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Alarm,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = DateTimeFormatter.formatTimestamp(item.reminderAt),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                            else -> Spacer(modifier = Modifier.fillMaxWidth())
+                        }
+                    }
+                } else {
+                    // Inline interactive checklist preview directly on list card
+                    if (entryType == EntryType.CHECKLIST && checklistItems.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val previewItems = checklistItems.take(4)
+                        val checkedCount = checklistItems.count { it.isChecked }
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            previewItems.forEach { checkItem ->
+                                ChecklistPreviewRow(
+                                    item = checkItem,
+                                    onToggle = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onToggleChecklistItem(checkItem.id)
+                                    }
                                 )
                             }
+                            val remaining = checklistItems.size - previewItems.size
+                            Text(
+                                text = buildString {
+                                    append("$checkedCount/${checklistItems.size} done")
+                                    if (remaining > 0) append(" • +$remaining more")
+                                },
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
                         }
                     }
-                }
 
-                // Note body preview
-                if (item.note.isNotBlank()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    if (entryType == EntryType.NOTE) {
-                        Text(
-                            text = item.note,
-                            style = if (isGridMode) MaterialTheme.typography.bodySmall else MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = if (isGridMode) 4 else 5,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    } else {
+                    // File attachment preview badge
+                    if (attachments.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        val first = attachments.first()
                         Surface(
                             shape = RoundedCornerShape(10.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.8f),
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Row(
-                                modifier = Modifier.padding(
-                                    horizontal = if (isGridMode) 7.dp else 10.dp,
-                                    vertical = if (isGridMode) 5.dp else 7.dp
-                                ),
-                                verticalAlignment = Alignment.Top
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.StickyNote2,
+                                    imageVector = attachmentIcon(first),
                                     contentDescription = null,
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier
-                                        .padding(top = 1.dp)
-                                        .size(if (isGridMode) 12.dp else 14.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.width(if (isGridMode) 4.dp else 6.dp))
+                                Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = item.note,
-                                    style = if (isGridMode) MaterialTheme.typography.labelSmall else MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = if (isGridMode) 2 else 3,
-                                    overflow = TextOverflow.Ellipsis
+                                    text = first.displayName,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    fontWeight = FontWeight.Medium,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
+                                if (attachments.size > 1) {
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = "+${attachments.size - 1}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
                             }
                         }
                     }
-                }
 
-                if (item.reminderAt != null && item.reminderAt > System.currentTimeMillis()) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Rounded.Alarm,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = DateTimeFormatter.formatTimestamp(item.reminderAt),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    // Note body preview
+                    if (item.note.isNotBlank()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        if (entryType == EntryType.NOTE) {
+                            Text(
+                                text = item.note,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 5,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        } else {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
+                                    verticalAlignment = Alignment.Top
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.StickyNote2,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .padding(top = 1.dp)
+                                            .size(14.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = item.note,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        maxLines = 3,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (item.reminderAt != null && item.reminderAt > System.currentTimeMillis()) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Rounded.Alarm,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = DateTimeFormatter.formatTimestamp(item.reminderAt),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.primary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
                     }
                 }
             }

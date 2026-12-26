@@ -15,7 +15,7 @@ import kotlin.math.sin
 
 class SaveSoundPlayer(private val context: Context) {
 
-    suspend fun play(preset: SaveSoundPreset) = withContext(Dispatchers.Default) {
+    suspend fun play(preset: SaveSoundPreset) = withContext(Dispatchers.IO) {
         if (preset == SaveSoundPreset.OFF) return@withContext
         if (!isRingerNormal()) return@withContext
 

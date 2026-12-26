@@ -1,6 +1,7 @@
 package com.example.linkpad.ui.main
 
 import android.net.Uri
+import androidx.compose.runtime.Immutable
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -22,6 +23,8 @@ import com.example.linkpad.domain.dsa.SearchTrieAndFuzzyEngine
 import com.example.linkpad.domain.dsa.UrlCanonicalizerAndDedup
 import com.example.linkpad.domain.dsa.VaultInsights
 import com.example.linkpad.notification.LinkNotificationManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -29,10 +32,14 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlin.time.Duration.Companion.milliseconds
 
+@Immutable
 data class MainUiState(
     val notes: List<LinkNoteEntity> = emptyList(),
     val collections: List<CollectionEntity> = emptyList(),
@@ -62,6 +69,7 @@ sealed interface MainUiEvent {
     data object CloseAddDialog : MainUiEvent
 }
 
+@OptIn(FlowPreview::class)
 class MainViewModel(
     private val repository: LinkNoteRepository,
     private val preferences: VaultPreferences,
@@ -73,7 +81,8 @@ class MainViewModel(
     private val recommender = InvertedIndexRecommender()
     private val duplicateIndex = UrlCanonicalizerAndDedup.DuplicateIndex()
 
-    private val searchQuery = MutableStateFlow("")
+    private val rawSearchQuery = MutableStateFlow("")
+    private val debouncedSearchQuery = rawSearchQuery.debounce(120.milliseconds)
     private val selectedFilter = MutableStateFlow(FeedFilter.ALL)
     private val selectedCollectionId = MutableStateFlow<Long?>(null)
     private val retryingIds = MutableStateFlow<Set<Long>>(emptySet())
@@ -85,15 +94,16 @@ class MainViewModel(
     val events: SharedFlow<MainUiEvent> = _events.asSharedFlow()
 
     private val filterControls = combine(
-        searchQuery,
+        debouncedSearchQuery,
         selectedFilter,
         selectedCollectionId,
         retryingIds,
         selectedIds
-    ) { query, filter, collectionId, retrying, selected ->
-        FilterControls(query, filter, collectionId, retrying, selected)
+    ) { debouncedQuery, filter, collectionId, retrying, selected ->
+        FilterControls(debouncedQuery, filter, collectionId, retrying, selected)
     }
 
+    // All DSA index rebuilds run strictly on Dispatchers.Default so the main thread never drops frames
     private val dataFlow = combine(
         repository.observeVisibleNotes(),
         repository.observeCollections(),
@@ -103,10 +113,11 @@ class MainViewModel(
         searchTrie.rebuild(notes)
         recommender.rebuild(notes)
         duplicateIndex.rebuild(notes)
-        DataBundle(notes, collections, trashed.size, settings)
-    }
+        val insights = BacklinkGraphEngine.computeInsights(notes)
+        DataBundle(notes, collections, trashed.size, settings, insights)
+    }.flowOn(Dispatchers.Default)
 
-    val uiState: StateFlow<MainUiState> = combine(
+    private val computedStateFlow = combine(
         dataFlow,
         filterControls,
         dismissedRediscoverIds,
@@ -142,8 +153,6 @@ class MainViewModel(
             null
         }
 
-        val insights = BacklinkGraphEngine.computeInsights(bundle.notes)
-
         MainUiState(
             notes = resultList,
             collections = bundle.collections,
@@ -152,7 +161,7 @@ class MainViewModel(
             searchQuery = controls.query,
             searchSuggestions = suggestions,
             rediscoverCandidate = rediscover,
-            insights = insights,
+            insights = bundle.insights,
             selectedFilter = controls.filter,
             selectedCollectionId = controls.collectionId,
             sortMode = bundle.settings.sortMode,
@@ -162,6 +171,14 @@ class MainViewModel(
             selectedIds = controls.selectedIds,
             isAddingLink = adding
         )
+    }.flowOn(Dispatchers.Default)
+
+    // Keep the search TextField instant while DSA results flow smoothly on Default dispatcher
+    val uiState: StateFlow<MainUiState> = combine(
+        computedStateFlow,
+        rawSearchQuery
+    ) { computed, liveQuery ->
+        computed.copy(searchQuery = liveQuery)
     }.stateIn(
         scope = viewModelScope,
         started = SharingStarted.WhileSubscribed(5_000),
@@ -171,13 +188,13 @@ class MainViewModel(
     fun findDuplicate(url: String): LinkNoteEntity? = duplicateIndex.findDuplicate(url)
 
     fun onSearchQueryChange(query: String) {
-        searchQuery.value = query
+        rawSearchQuery.value = query
     }
 
     fun applyAutocompleteSuggestion(suggestion: String) {
-        val current = searchQuery.value
+        val current = rawSearchQuery.value
         val prefix = current.substringBeforeLast(' ', "")
-        searchQuery.value = if (prefix.isBlank() || !current.contains(' ')) suggestion else "$prefix $suggestion"
+        rawSearchQuery.value = if (prefix.isBlank() || !current.contains(' ')) suggestion else "$prefix $suggestion"
     }
 
     fun dismissRediscover(id: Long) {
@@ -223,7 +240,7 @@ class MainViewModel(
         viewModelScope.launch {
             val settings = preferences.currentSettings()
             val moved = repository.setHidden(entity, hidden = true)
-            soundPlayer.playVaultAction(settings.soundPreset)
+            launch(Dispatchers.IO) { soundPlayer.playVaultAction(settings.soundPreset) }
             _events.emit(MainUiEvent.NoteMovedToVault(moved))
         }
     }
@@ -238,7 +255,7 @@ class MainViewModel(
         viewModelScope.launch {
             val settings = preferences.currentSettings()
             repository.setHiddenBatch(ids, hidden = true)
-            soundPlayer.playVaultAction(settings.soundPreset)
+            launch(Dispatchers.IO) { soundPlayer.playVaultAction(settings.soundPreset) }
             selectedIds.value = emptySet()
             _events.emit(MainUiEvent.ShowMessage("Moved ${ids.size} to Hidden Vault"))
         }
@@ -308,8 +325,10 @@ class MainViewModel(
                     collectionId = autoColId,
                     isHidden = isHidden
                 )
-                if (isHidden) soundPlayer.playVaultAction(settings.soundPreset)
-                else soundPlayer.play(settings.soundPreset)
+                launch(Dispatchers.IO) {
+                    if (isHidden) soundPlayer.playVaultAction(settings.soundPreset)
+                    else soundPlayer.play(settings.soundPreset)
+                }
                 repository.getNoteById(id)?.let { saved ->
                     notificationManager.showSavedNotification(saved, settings.hideContentOnLockscreen)
                 }
@@ -334,7 +353,7 @@ class MainViewModel(
                 platform = "WEB",
                 entryType = EntryType.NOTE
             )
-            soundPlayer.play(settings.soundPreset)
+            launch(Dispatchers.IO) { soundPlayer.play(settings.soundPreset) }
             _events.emit(MainUiEvent.OpenCreatedNote(id))
         }
     }
@@ -351,7 +370,7 @@ class MainViewModel(
                 entryType = EntryType.CHECKLIST,
                 checklist = listOf(ChecklistItem(text = "First item"))
             )
-            soundPlayer.play(settings.soundPreset)
+            launch(Dispatchers.IO) { soundPlayer.play(settings.soundPreset) }
             _events.emit(MainUiEvent.OpenCreatedNote(id))
         }
     }
@@ -374,7 +393,7 @@ class MainViewModel(
                 attachments = listOf(meta),
                 isHidden = false
             )
-            soundPlayer.play(settings.soundPreset)
+            launch(Dispatchers.IO) { soundPlayer.play(settings.soundPreset) }
             repository.getNoteById(id)?.let { saved ->
                 notificationManager.showSavedNotification(saved, settings.hideContentOnLockscreen)
             }
@@ -386,7 +405,8 @@ class MainViewModel(
         val notes: List<LinkNoteEntity>,
         val collections: List<CollectionEntity>,
         val trashedCount: Int,
-        val settings: AppSettings
+        val settings: AppSettings,
+        val insights: VaultInsights
     )
 
     private data class FilterControls(

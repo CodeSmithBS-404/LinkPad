@@ -4,21 +4,40 @@ import java.net.URI
 
 object UrlExtractor {
 
-    private val URL_REGEX = Regex(
+    private val SCHEME_URL_REGEX = Regex(
         pattern = """https?://[^\s<>"{}|\\^`\[\]]+""",
         option = RegexOption.IGNORE_CASE
     )
 
-    private val TRAILING_PUNCTUATION = setOf('.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"', '>')
+    // Matches bare domains (e.g., instagram.com/reel/..., youtu.be/..., x.com/...) inside noisy captions
+    private val BARE_DOMAIN_REGEX = Regex(
+        pattern = """(?<![@\w/.])(?:www\.|m\.)?(?:[a-z0-9-]+\.)+(?:com|org|net|io|co|be|gg|tv|am|it|dev|app|ai|me|ly|sh|uk|de|in|xyz|info)(?:/[^\s<>"{}|\\^`\[\]]*)?""",
+        option = RegexOption.IGNORE_CASE
+    )
+
+    private val TRAILING_PUNCTUATION = setOf('.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"', '>', '#')
 
     /**
-     * Extracts the first valid http:// or https:// URL from noisy shared text.
+     * Extracts the first valid URL from noisy multi-line captions, emojis, hashtags,
+     * supporting both explicit http(s):// links and bare domain links (auto-prepending https://).
      */
     fun extractFirstUrl(rawText: String?): String? {
         if (rawText.isNullOrBlank()) return null
-        val match = URL_REGEX.find(rawText) ?: return null
-        val cleaned = trimTrailingPunctuation(match.value.trim())
-        return if (isValidHttpUrl(cleaned)) cleaned else null
+
+        SCHEME_URL_REGEX.find(rawText)?.let { match ->
+            val cleaned = trimTrailingPunctuation(match.value.trim())
+            if (isValidHttpUrl(cleaned)) return cleaned
+        }
+
+        BARE_DOMAIN_REGEX.findAll(rawText).forEach { match ->
+            val rawCandidate = trimTrailingPunctuation(match.value.trim())
+            // Skip tokens that look like file extensions or version strings (e.g. "app.v2")
+            if (rawCandidate.startsWith("http", ignoreCase = true) && rawCandidate.contains("://")) return@forEach
+            val candidate = "https://$rawCandidate"
+            if (isValidHttpUrl(candidate)) return candidate
+        }
+
+        return null
     }
 
     /**
@@ -48,12 +67,21 @@ object UrlExtractor {
 
     private fun trimTrailingPunctuation(url: String): String {
         var result = url
-        while (result.isNotEmpty() && result.last() in TRAILING_PUNCTUATION) {
-            // Keep closing paren if URL itself contains an opening paren (e.g., Wikipedia links)
-            if (result.last() == ')' && result.count { it == '(' } >= result.count { it == ')' }) {
-                break
+        while (result.isNotEmpty()) {
+            val last = result.last()
+            if (last in TRAILING_PUNCTUATION) {
+                if (last == ')' && result.count { it == '(' } >= result.count { it == ')' }) {
+                    break
+                }
+                result = result.dropLast(1)
+            } else {
+                // Trim trailing non-ASCII emojis attached right onto a URL
+                if (last.code > 127 && !last.isLetterOrDigit()) {
+                    result = result.dropLast(1)
+                } else {
+                    break
+                }
             }
-            result = result.dropLast(1)
         }
         return result
     }
@@ -62,7 +90,12 @@ object UrlExtractor {
         return try {
             val uri = URI(candidate)
             val scheme = uri.scheme?.lowercase()
-            (scheme == "http" || scheme == "https") && !uri.host.isNullOrBlank()
+            val host = uri.host
+            (scheme == "http" || scheme == "https") &&
+                !host.isNullOrBlank() &&
+                host.contains('.') &&
+                !host.startsWith('.') &&
+                !host.endsWith('.')
         } catch (_: Exception) {
             false
         }

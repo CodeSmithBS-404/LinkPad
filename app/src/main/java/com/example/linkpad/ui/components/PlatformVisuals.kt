@@ -1,5 +1,6 @@
 package com.example.linkpad.ui.components
 
+import android.graphics.BitmapFactory
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
@@ -7,6 +8,7 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,12 +41,16 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -52,10 +58,14 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.toColorInt
+import coil3.compose.AsyncImage
 import coil3.compose.SubcomposeAsyncImage
 import coil3.request.ImageRequest
 import coil3.request.crossfade
+import coil3.size.Precision
+import coil3.size.Size
 import com.example.linkpad.data.local.CollectionEntity
+import com.example.linkpad.data.local.LocalThumbnailStore
 import com.example.linkpad.data.metadata.Platform
 import com.example.linkpad.data.metadata.UrlExtractor
 import java.io.File
@@ -162,14 +172,37 @@ fun PlatformPlaceholder(
     platform: Platform,
     url: String,
     modifier: Modifier = Modifier,
-    compact: Boolean = false
+    compact: Boolean = false,
+    smallIconModel: Any? = null
+) = DomainHeroCard(
+    platform = platform,
+    url = url,
+    modifier = modifier,
+    compact = compact,
+    smallIconModel = smallIconModel
+)
+
+/**
+ * Sleek dark-tinted Domain Hero Card rendered whenever a thumbnail is missing
+ * or its natural resolution is below 240x140 px (preventing blurry stretched favicons).
+ */
+@Composable
+fun DomainHeroCard(
+    platform: Platform,
+    url: String,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+    smallIconModel: Any? = null
 ) {
     val host = remember(url, platform) { UrlExtractor.extractHost(url) ?: platform.displayName }
+    val gradientStart = remember(platform) { lerp(Color(0xFF0E121B), platform.accentColor, 0.26f) }
+    val gradientEnd = remember(platform) { lerp(Color(0xFF090B11), platform.gradientEndColor, 0.14f) }
+
     Box(
         modifier = modifier
             .background(
                 brush = Brush.linearGradient(
-                    colors = listOf(platform.accentColor, platform.gradientEndColor),
+                    colors = listOf(gradientStart, gradientEnd),
                     start = Offset(0f, 0f),
                     end = Offset(700f, 450f)
                 )
@@ -178,46 +211,59 @@ fun PlatformPlaceholder(
     ) {
         Box(
             modifier = Modifier
-                .size(if (compact) 70.dp else 120.dp)
+                .size(if (compact) 74.dp else 132.dp)
                 .align(Alignment.TopEnd)
-                .padding(top = 8.dp, end = 8.dp)
-                .background(Color.White.copy(alpha = 0.12f), CircleShape)
+                .padding(top = 6.dp, end = 6.dp)
+                .background(platform.accentColor.copy(alpha = 0.14f), CircleShape)
         )
         Box(
             modifier = Modifier
-                .size(if (compact) 48.dp else 88.dp)
+                .size(if (compact) 52.dp else 92.dp)
                 .align(Alignment.BottomStart)
-                .background(Color.White.copy(alpha = 0.10f), CircleShape)
+                .background(platform.gradientEndColor.copy(alpha = 0.10f), CircleShape)
         )
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center,
-            modifier = Modifier.padding(12.dp)
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(if (compact) 38.dp else 56.dp)
-                    .background(Color.White.copy(alpha = 0.24f), CircleShape),
-                contentAlignment = Alignment.Center
+            Surface(
+                modifier = Modifier.size(if (compact) 40.dp else 44.dp),
+                shape = RoundedCornerShape(14.dp),
+                color = Color.White.copy(alpha = 0.11f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.20f))
             ) {
-                Icon(
-                    imageVector = platform.icon(),
-                    contentDescription = platform.displayName,
-                    tint = Color.White,
-                    modifier = Modifier.size(if (compact) 20.dp else 28.dp)
-                )
+                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                    if (smallIconModel != null) {
+                        AsyncImage(
+                            model = ImageRequest.Builder(LocalContext.current)
+                                .data(smallIconModel)
+                                .crossfade(true)
+                                .build(),
+                            contentDescription = host,
+                            contentScale = ContentScale.Fit,
+                            filterQuality = FilterQuality.High,
+                            modifier = Modifier.size(if (compact) 22.dp else 26.dp)
+                        )
+                    } else {
+                        Icon(
+                            imageVector = platform.icon(),
+                            contentDescription = platform.displayName,
+                            tint = Color.White.copy(alpha = 0.94f),
+                            modifier = Modifier.size(if (compact) 20.dp else 22.dp)
+                        )
+                    }
+                }
             }
-            if (!compact) {
-                Spacer(modifier = Modifier.height(8.dp))
-                Text(
-                    text = host,
-                    style = MaterialTheme.typography.labelMedium,
-                    fontWeight = FontWeight.Medium,
-                    color = Color.White.copy(alpha = 0.94f),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Spacer(modifier = Modifier.height(if (compact) 5.dp else 7.dp))
+            Text(
+                text = host,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.Medium,
+                color = Color.White.copy(alpha = 0.78f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
         }
     }
 }
@@ -244,6 +290,11 @@ fun ShimmerBox(modifier: Modifier = Modifier) {
     Box(modifier = modifier.background(brush))
 }
 
+private sealed interface ResolvedThumbState {
+    data class FullHd(val model: Any) : ResolvedThumbState
+    data class LowResIcon(val model: Any?) : ResolvedThumbState
+}
+
 @Composable
 fun LinkThumbnail(
     localThumbnailPath: String?,
@@ -255,49 +306,83 @@ fun LinkThumbnail(
     isLoading: Boolean = false,
     compact: Boolean = false
 ) {
-    val imageModel: Any? = remember(localThumbnailPath, thumbnailUrl) {
+    val resolved: ResolvedThumbState = remember(localThumbnailPath, thumbnailUrl) {
         val localFile = localThumbnailPath?.takeIf { it.isNotBlank() }?.let(::File)
-        when {
-            localFile != null && localFile.exists() -> localFile
-            !thumbnailUrl.isNullOrBlank() -> thumbnailUrl
-            else -> null
+        if (localFile != null && localFile.exists()) {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(localFile.absolutePath, bounds)
+            when {
+                LocalThumbnailStore.isValidThumbnailDimensions(bounds.outWidth, bounds.outHeight) ->
+                    ResolvedThumbState.FullHd(localFile)
+                bounds.outWidth > 0 && bounds.outHeight > 0 ->
+                    ResolvedThumbState.LowResIcon(localFile)
+                !thumbnailUrl.isNullOrBlank() ->
+                    ResolvedThumbState.FullHd(thumbnailUrl)
+                else ->
+                    ResolvedThumbState.LowResIcon(null)
+            }
+        } else if (!thumbnailUrl.isNullOrBlank()) {
+            ResolvedThumbState.FullHd(thumbnailUrl)
+        } else {
+            ResolvedThumbState.LowResIcon(null)
         }
     }
 
+    var remoteLowResModel by remember(thumbnailUrl, localThumbnailPath) { mutableStateOf<Any?>(null) }
+
     Crossfade(
-        targetState = Pair(isLoading, imageModel),
+        targetState = Pair(isLoading, resolved),
         animationSpec = tween(durationMillis = 280),
         label = "thumbCrossfade",
         modifier = modifier
-    ) { (loading, model) ->
+    ) { (loading, state) ->
         when {
             loading -> ShimmerBox(modifier = Modifier.fillMaxSize())
-            model != null -> {
+            state is ResolvedThumbState.LowResIcon -> {
+                DomainHeroCard(
+                    platform = platform,
+                    url = url,
+                    compact = compact,
+                    smallIconModel = state.model,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            remoteLowResModel != null -> {
+                DomainHeroCard(
+                    platform = platform,
+                    url = url,
+                    compact = compact,
+                    smallIconModel = remoteLowResModel,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+            state is ResolvedThumbState.FullHd -> {
                 SubcomposeAsyncImage(
                     model = ImageRequest.Builder(LocalContext.current)
-                        .data(model)
+                        .data(state.model)
+                        .size(Size.ORIGINAL)
+                        .precision(Precision.EXACT)
                         .crossfade(true)
                         .build(),
                     contentDescription = title,
                     contentScale = ContentScale.Crop,
+                    filterQuality = FilterQuality.High,
                     modifier = Modifier.fillMaxSize(),
+                    onSuccess = { success ->
+                        val image = success.result.image
+                        if (!LocalThumbnailStore.isValidThumbnailDimensions(image.width, image.height)) {
+                            remoteLowResModel = state.model
+                        }
+                    },
                     loading = { ShimmerBox(modifier = Modifier.fillMaxSize()) },
                     error = {
-                        PlatformPlaceholder(
+                        DomainHeroCard(
                             platform = platform,
                             url = url,
                             compact = compact,
                             modifier = Modifier.fillMaxSize()
                         )
                     }
-                )
-            }
-            else -> {
-                PlatformPlaceholder(
-                    platform = platform,
-                    url = url,
-                    compact = compact,
-                    modifier = Modifier.fillMaxSize()
                 )
             }
         }

@@ -28,7 +28,7 @@ class MetadataFetcher(
         val platform = PlatformDetector.detect(url)
         val fallbackTitle = buildFallbackTitle(url, platform)
 
-        // Tier 1: YouTube fast path via oEmbed + deterministic thumbnail fallback
+        // Tier 1: YouTube fast path via oEmbed + strict HD thumbnail probing
         if (platform == Platform.YOUTUBE) {
             val ytResult = fetchYouTubeMetadata(url, fallbackTitle)
             if (ytResult != null) return@withContext ytResult
@@ -43,7 +43,7 @@ class MetadataFetcher(
             url = url,
             title = fallbackTitle,
             thumbnailUrl = if (platform == Platform.YOUTUBE) {
-                extractYouTubeVideoId(url)?.let { "https://img.youtube.com/vi/$it/hqdefault.jpg" }
+                extractYouTubeVideoId(url)?.let { probeBestYouTubeThumbnail(it) }
             } else {
                 null
             },
@@ -54,7 +54,7 @@ class MetadataFetcher(
 
     private fun fetchYouTubeMetadata(url: String, fallbackTitle: String): LinkMetadata? {
         val videoId = extractYouTubeVideoId(url)
-        val fallbackThumbnail = videoId?.let { "https://img.youtube.com/vi/$it/hqdefault.jpg" }
+        val bestHdThumb = videoId?.let { probeBestYouTubeThumbnail(it) }
 
         return try {
             val encodedUrl = URLEncoder.encode(url, Charsets.UTF_8.name())
@@ -67,7 +67,7 @@ class MetadataFetcher(
 
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    return fallbackThumbnail?.let {
+                    return bestHdThumb?.let {
                         LinkMetadata(
                             url = url,
                             title = fallbackTitle,
@@ -80,11 +80,11 @@ class MetadataFetcher(
                 val body = response.body.string()
                 val json = JSONObject(body)
                 val title = json.optString("title").trim().takeIf { it.isNotEmpty() } ?: fallbackTitle
-                val thumb = json.optString("thumbnail_url").trim().takeIf { it.isNotEmpty() } ?: fallbackThumbnail
+                val oembedThumb = json.optString("thumbnail_url").trim().takeIf { it.isNotEmpty() }
                 LinkMetadata(
                     url = url,
                     title = title,
-                    thumbnailUrl = thumb,
+                    thumbnailUrl = bestHdThumb ?: oembedThumb,
                     platform = Platform.YOUTUBE,
                     fetchedSuccessfully = true
                 )
@@ -92,7 +92,7 @@ class MetadataFetcher(
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) {
-            fallbackThumbnail?.let {
+            bestHdThumb?.let {
                 LinkMetadata(
                     url = url,
                     title = fallbackTitle,
@@ -102,6 +102,34 @@ class MetadataFetcher(
                 )
             }
         }
+    }
+
+    /**
+     * Probes YouTube thumbnails in strict HD order, skipping YouTube's tiny gray placeholder.
+     */
+    private fun probeBestYouTubeThumbnail(videoId: String): String {
+        val candidates = youtubeThumbnailCandidates(videoId)
+        for (i in 0 until candidates.lastIndex) {
+            val candidateUrl = candidates[i]
+            try {
+                val headReq = Request.Builder()
+                    .url(candidateUrl)
+                    .head()
+                    .header("User-Agent", MOBILE_USER_AGENT)
+                    .build()
+                client.newCall(headReq).execute().use { resp ->
+                    val len = resp.header("Content-Length")?.toLongOrNull() ?: -1L
+                    if (resp.code == 200 && len > YOUTUBE_MIN_VALID_BYTES) {
+                        return candidateUrl
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // Fall through to next candidate
+            }
+        }
+        return candidates.last()
     }
 
     private fun fetchOpenGraphMetadata(
@@ -141,24 +169,24 @@ class MetadataFetcher(
                     document.title()
                 )?.let { sanitizeTitle(it, platform) }
 
-                val rawImage = firstNonBlank(
-                    document.selectFirst("meta[property=og:image:secure_url]")?.attr("content"),
-                    document.selectFirst("meta[property=og:image]")?.attr("content"),
-                    document.selectFirst("meta[name=twitter:image:src]")?.attr("content"),
-                    document.selectFirst("meta[name=twitter:image]")?.attr("content"),
-                    document.selectFirst("meta[property=twitter:image]")?.attr("content")
-                )
+                val rawImageCandidates = buildList {
+                    document.select("meta[property=og:image:secure_url]").forEach { add(it.attr("content")) }
+                    document.select("meta[property=og:image]").forEach { add(it.attr("content")) }
+                    document.select("meta[name=twitter:image:src]").forEach { add(it.attr("content")) }
+                    document.select("meta[name=twitter:image]").forEach { add(it.attr("content")) }
+                    document.select("meta[property=twitter:image]").forEach { add(it.attr("content")) }
+                }.mapNotNull { candidate ->
+                    resolveImageUrl(baseUrl, candidate)?.let { upgradePlatformImageUrl(it) }
+                }.distinct()
 
-                val resolvedImage = resolveImageUrl(baseUrl, rawImage)
+                val bestImage = pickBestImageCandidate(rawImageCandidates)
                 val finalTitle = rawTitle ?: fallbackTitle
-                val gotSomethingUseful = rawTitle != null || resolvedImage != null
-
-                if (!gotSomethingUseful) return null
+                if (rawTitle == null && bestImage == null) return null
 
                 LinkMetadata(
                     url = url,
                     title = finalTitle,
-                    thumbnailUrl = resolvedImage,
+                    thumbnailUrl = bestImage,
                     platform = platform,
                     fetchedSuccessfully = true
                 )
@@ -204,8 +232,6 @@ class MetadataFetcher(
     private fun sanitizeTitle(raw: String, platform: Platform): String? {
         val normalized = raw.replace(Regex("\\s+"), " ").trim()
         if (normalized.isEmpty()) return null
-
-        // Filter out unhelpful generic bot-wall titles
         val lower = normalized.lowercase()
         val isGenericLoginWall = when (platform) {
             Platform.INSTAGRAM -> lower == "instagram" || lower == "login • instagram"
@@ -213,7 +239,6 @@ class MetadataFetcher(
             else -> false
         }
         if (isGenericLoginWall) return null
-
         return normalized.take(200)
     }
 
@@ -247,6 +272,7 @@ class MetadataFetcher(
     companion object {
         private const val TIMEOUT_SECONDS = 6L
         private const val MAX_HTML_BYTES = 1024 * 1024 // 1 MB
+        private const val YOUTUBE_MIN_VALID_BYTES = 5_000L
         private const val MOBILE_USER_AGENT =
             "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
@@ -258,6 +284,57 @@ class MetadataFetcher(
             Regex("""youtube\.com/embed/([A-Za-z0-9_-]{11})"""),
             Regex("""youtube\.com/live/([A-Za-z0-9_-]{11})""")
         )
+
+        fun youtubeThumbnailCandidates(videoId: String): List<String> = listOf(
+            "https://i.ytimg.com/vi/$videoId/maxresdefault.jpg",
+            "https://i.ytimg.com/vi/$videoId/sddefault.jpg",
+            "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        )
+
+        fun upgradePlatformImageUrl(url: String): String {
+            var upgraded = url
+            // Twitch preview template URLs -> 1280x720 HD
+            upgraded = upgraded.replace("{width}x{height}", "1280x720")
+            // X / Twitter image size upgrades
+            if (upgraded.contains("pbs.twimg.com", ignoreCase = true) ||
+                upgraded.contains("twimg.com", ignoreCase = true)
+            ) {
+                upgraded = upgraded
+                    .replace("name=small", "name=large")
+                    .replace("name=medium", "name=large")
+                    .replace("name=thumb", "name=large")
+            }
+            return upgraded
+        }
+
+        fun pickBestImageCandidate(candidates: List<String>): String? {
+            if (candidates.isEmpty()) return null
+            val nonIcons = candidates.filterNot { url ->
+                val lower = url.lowercase()
+                lower.contains("favicon") ||
+                    lower.endsWith(".ico") ||
+                    lower.contains("apple-touch-icon") ||
+                    lower.contains("site-icon") ||
+                    lower.contains("16x16") ||
+                    lower.contains("32x32") ||
+                    lower.contains("48x48") ||
+                    lower.contains("64x64") ||
+                    lower.contains("96x96") ||
+                    lower.contains("128x128") ||
+                    lower.contains("180x180") ||
+                    lower.contains("192x192")
+            }
+            if (nonIcons.isEmpty()) return null
+            return nonIcons.maxByOrNull { url ->
+                val lower = url.lowercase()
+                when {
+                    lower.contains("maxresdefault") || lower.contains("1280x720") || lower.contains("name=large") -> 100
+                    lower.contains("sddefault") || lower.contains("orig") -> 80
+                    lower.contains("hqdefault") -> 40
+                    else -> 60
+                }
+            }
+        }
 
         fun extractYouTubeVideoId(url: String): String? {
             for (pattern in YOUTUBE_ID_PATTERNS) {

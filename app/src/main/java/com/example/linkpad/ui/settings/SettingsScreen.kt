@@ -32,14 +32,17 @@ import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Palette
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.Share
+import androidx.compose.material.icons.rounded.SystemUpdate
 import androidx.compose.material.icons.rounded.Upload
 import androidx.compose.material.icons.rounded.VisibilityOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -69,6 +72,7 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.linkpad.BuildConfig
 import com.example.linkpad.audio.SaveSoundPlayer
 import com.example.linkpad.data.backup.BackupManager
 import com.example.linkpad.data.preferences.AppSettings
@@ -77,15 +81,25 @@ import com.example.linkpad.data.preferences.VaultPreferences
 import com.example.linkpad.notification.LinkNotificationManager
 import com.example.linkpad.ui.theme.VaultAccent
 import com.example.linkpad.ui.vault.PinSetupDialog
+import com.example.linkpad.update.ApkDownloaderAndInstaller
+import com.example.linkpad.update.GitHubUpdateChecker
+import com.example.linkpad.update.ReleaseInfo
+import com.example.linkpad.update.UpdateBottomSheet
+import com.example.linkpad.update.UpdateCheckResult
+import com.example.linkpad.update.UpdateCheckWorker
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     preferences: VaultPreferences,
+    repository: com.example.linkpad.data.LinkNoteRepository,
     backupManager: BackupManager,
     soundPlayer: SaveSoundPlayer,
     notificationManager: LinkNotificationManager,
+    updateChecker: GitHubUpdateChecker,
+    apkDownloader: ApkDownloaderAndInstaller,
+    onOpenAppearance: () -> Unit,
     onOpenTrash: () -> Unit,
     onBack: () -> Unit
 ) {
@@ -97,6 +111,10 @@ fun SettingsScreen(
     var showPinSetupDialog by remember { mutableStateOf(false) }
     var showExportDialog by remember { mutableStateOf(false) }
     var pendingIncludeHiddenExport by remember { mutableStateOf(false) }
+    var isCheckingUpdates by remember { mutableStateOf(false) }
+    var foundRelease by remember { mutableStateOf<ReleaseInfo?>(null) }
+    var isRefreshingThumbs by remember { mutableStateOf(false) }
+    var refreshStatus by remember { mutableStateOf<String?>(null) }
 
     val quickCapturePermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -157,15 +175,64 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             SettingsSectionHeader("Appearance")
-            SettingsToggleCard(
-                icon = Icons.Rounded.Palette,
-                title = "Dynamic Color",
-                subtitle = "Use wallpaper colors on Android 12+ (falls back to dark OLED theme)",
-                checked = settings.dynamicColorEnabled,
-                onCheckedChange = { enabled ->
-                    scope.launch { preferences.setDynamicColor(enabled) }
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                onClick = onOpenAppearance
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Rounded.Palette, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Appearance & Theme Studio", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = "Theme mode (System/Light/Dark/AMOLED), accents, card style, thumbnails, roundness, text size & grid.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
-            )
+            }
+            Card(
+                shape = RoundedCornerShape(18.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                onClick = {
+                    if (isRefreshingThumbs) return@Card
+                    isRefreshingThumbs = true
+                    refreshStatus = "Starting HD thumbnail refresh..."
+                    scope.launch {
+                        val updated = repository.refreshAllHdThumbnails { done, total ->
+                            refreshStatus = if (total == 0) "No links to refresh" else "Refreshing $done/$total..."
+                        }
+                        isRefreshingThumbs = false
+                        refreshStatus = null
+                        snackbarHostState.showSnackbar("Refreshed HD thumbnails ($updated updated)")
+                    }
+                }
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (isRefreshingThumbs) {
+                        CircularProgressIndicator(modifier = Modifier.size(22.dp), strokeWidth = 2.dp)
+                    } else {
+                        Icon(Icons.Rounded.Refresh, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Refresh HD Thumbnails", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = refreshStatus ?: "Re-fetch crisp max-resolution previews for saved links.",
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
 
             SettingsSectionHeader("Notifications & Privacy")
             SettingsToggleCard(
@@ -373,8 +440,64 @@ fun SettingsScreen(
                     }
                 }
             }
+            SettingsSectionHeader("App Updates")
+            SettingsToggleCard(
+                icon = Icons.Rounded.SystemUpdate,
+                title = "Auto-check for updates",
+                subtitle = "Current version: v${BuildConfig.VERSION_NAME} (checks GitHub every 12h)",
+                checked = settings.autoCheckUpdatesEnabled,
+                onCheckedChange = { enabled ->
+                    scope.launch {
+                        preferences.setAutoCheckUpdatesEnabled(enabled)
+                        if (enabled) UpdateCheckWorker.schedulePeriodicCheck(context)
+                    }
+                }
+            )
+            Button(
+                enabled = !isCheckingUpdates,
+                shape = RoundedCornerShape(14.dp),
+                modifier = Modifier.fillMaxWidth(),
+                onClick = {
+                    isCheckingUpdates = true
+                    scope.launch {
+                        when (val res = updateChecker.checkLatestRelease(BuildConfig.VERSION_NAME)) {
+                            is UpdateCheckResult.Available -> foundRelease = res.release
+                            is UpdateCheckResult.UpToDate -> {
+                                snackbarHostState.showSnackbar("You're on the latest version (v${res.currentVersion})")
+                            }
+                            is UpdateCheckResult.Error -> {
+                                snackbarHostState.showSnackbar("Update check failed: ${res.message}")
+                            }
+                        }
+                        isCheckingUpdates = false
+                    }
+                }
+            ) {
+                if (isCheckingUpdates) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        strokeWidth = 2.dp,
+                        color = MaterialTheme.colorScheme.onPrimary
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Checking GitHub...")
+                } else {
+                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Check for Updates")
+                }
+            }
+
             Spacer(modifier = Modifier.height(16.dp))
         }
+    }
+
+    foundRelease?.let { release ->
+        UpdateBottomSheet(
+            release = release,
+            downloader = apkDownloader,
+            onDismiss = { foundRelease = null }
+        )
     }
 
     if (showPinSetupDialog) {
